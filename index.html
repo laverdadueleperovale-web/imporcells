@@ -102,6 +102,10 @@ const C={bg:"#0a0f1e",surface:"#111827",card:"rgba(17,24,39,0.97)",border:"rgba(
 const IS={background:"rgba(255,255,255,0.06)",border:"1px solid rgba(99,179,237,0.2)",borderRadius:12,padding:"14px 16px",color:C.text,fontSize:16,outline:"none",width:"100%",WebkitAppearance:"none"};
 const LS={color:C.muted,fontSize:12,fontWeight:600,marginBottom:6,display:"block",textTransform:"uppercase",letterSpacing:"0.5px"};
 const KS={background:C.card,border:"1px solid "+C.border,borderRadius:16,padding:18,marginBottom:14};
+// Subí este número cada vez que subís un index.html nuevo — se ve chiquito
+// en la esquina de la app (login y header), así siempre podés confirmar de
+// una mirada si el cambio realmente cargó, sin adivinar por la memoria caché.
+const APP_VERSION="v2026.08.23-1";
 const TIENDAS=["Almacén Central","NM 3","NM A6","NM D5","PD C","PD S"];
 const TIENDAS_EMP=["NM 3","NM A6","NM D5","PD C","PD S"];
 const MARCAS=["Apple","Samsung","Xiaomi","Motorola","Huawei","OnePlus","Google","Sony","Realme","OPPO","Vivo","Nokia","Honor","Tecno","Infinix"];
@@ -353,6 +357,7 @@ function Login({onLogin}){
           <span style={{fontWeight:900,fontSize:26,color:C.blue}}>CELLS</span>
         </div>
         <div style={{background:C.blueDim,borderRadius:99,padding:"5px 14px",fontSize:12,color:C.blue,fontWeight:600,display:"inline-block",marginTop:6}}>🟢 Import Sales · Sistema en vivo</div>
+        <div style={{color:C.muted,fontSize:10,marginTop:6}}>{APP_VERSION}</div>
       </div>
       {err&&<div style={{background:C.redDim,border:"1px solid rgba(248,113,113,0.3)",borderRadius:12,padding:"12px 16px",color:C.red,marginBottom:14,textAlign:"center",fontWeight:600}}>{err}</div>}
       <div style={{marginBottom:14}}><label style={LS}>Usuario</label><input style={{...IS,fontSize:17}} value={u} placeholder="anthony, jeremy..." autoCapitalize="none" onChange={e=>setU(e.target.value)} onKeyDown={e=>e.key==="Enter"&&go()}/></div>
@@ -1615,6 +1620,7 @@ function App(){
         <span style={{fontWeight:900,fontSize:18,color:"#fff"}}>IMPORT</span>
         <span style={{fontWeight:900,fontSize:18,color:C.blue}}>CELLS</span>
         <span style={{background:"rgba(74,222,128,0.2)",color:C.green,fontSize:10,fontWeight:700,padding:"2px 8px",borderRadius:99}}>🟢 LIVE</span>
+        <span style={{color:C.muted,fontSize:9}}>{APP_VERSION}</span>
       </div>
       <div style={{display:"flex",alignItems:"center",gap:8}}>
         {user.tienda&&<span style={{color:C.muted,fontSize:12}}>{user.tienda}</span>}
