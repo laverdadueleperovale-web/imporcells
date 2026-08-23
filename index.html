@@ -16,6 +16,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.2/babel.min.js"></script>
 <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <style>
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent;}
 html,body{height:100%;background:#0a0f1e;color:#e2e8f0;font-family:-apple-system,'Segoe UI',sans-serif;overflow:hidden;font-size:16px;}
@@ -49,6 +50,46 @@ async function dbq(t,m,b,f){
   const tx=await r.text();return tx?JSON.parse(tx):[];
 }
 const api={get:(t,f)=>dbq(t,"GET",null,f||""),post:(t,b)=>dbq(t,"POST",b,""),patch:(t,id,b)=>dbq(t,"PATCH",b,"?id=eq."+id),del:(t,id)=>dbq(t,"DELETE",null,"?id=eq."+id)};
+
+// Exporta un array de objetos a un archivo Excel (.xlsx) real, usando SheetJS.
+// filename sin extensión. Se descarga directo al dispositivo (PC o iPhone).
+function exportarExcel(filename,rows){
+  if(!rows||rows.length===0){alert("No hay datos para exportar");return;}
+  const ws=XLSX.utils.json_to_sheet(rows);
+  const wb=XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb,ws,"Datos");
+  XLSX.writeFile(wb,filename+"_"+new Date().toISOString().substring(0,10)+".xlsx");
+}
+
+// Abre una ventana con un ticket con formato de recibo y dispara la
+// impresión del navegador. filas: array de [etiqueta, valor].
+function imprimirTicket(titulo,filas,notaFinal){
+  const win=window.open("","_blank","width=380,height=600");
+  if(!win){alert("Habilitá las ventanas emergentes para poder imprimir el ticket");return;}
+  const filasHtml=filas.map(([l,v])=>
+    "<div style='display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px dashed #999;font-size:13px;'>"+
+    "<span style='color:#555;'>"+l+"</span><span style='font-weight:700;text-align:right;'>"+(v||"—")+"</span></div>"
+  ).join("");
+  win.document.write(`<!DOCTYPE html><html><head><meta charset="UTF-8"/><title>Ticket</title>
+    <style>
+      body{font-family:'Courier New',monospace;width:300px;margin:0 auto;padding:16px;color:#111;}
+      h2{text-align:center;font-size:16px;margin:0 0 4px;}
+      .sub{text-align:center;font-size:11px;color:#666;margin-bottom:14px;}
+      .linea{border-top:1px dashed #999;margin:10px 0;}
+      .final{margin-top:14px;font-size:11px;text-align:center;color:#555;}
+      @media print{body{width:100%;}}
+    </style></head><body>
+    <h2>IMPORTCELLS</h2>
+    <div class="sub">${titulo}</div>
+    <div class="linea"></div>
+    ${filasHtml}
+    <div class="linea"></div>
+    ${notaFinal?'<div class="final">'+notaFinal+'</div>':''}
+    <script>window.onload=()=>{window.print();}</script>
+    </body></html>`);
+  win.document.close();
+}
+
 // Perú es UTC-5 fijo (sin horario de verano). Usamos ese offset fijo en vez de
 // depender de la zona horaria del navegador/celular de cada quien — si algún
 // celular tiene mal la zona configurada, la hora mostrada sale distinta según
@@ -431,12 +472,23 @@ function Inventario({user}){
     const q=search.toLowerCase();
     return(!q||(p.imei||"").includes(q)||(p.imei2||"").includes(q)||(p.marca||"").toLowerCase().includes(q)||(p.modelo||"").toLowerCase().includes(q)||(p.color||"").toLowerCase().includes(q))&&(fs==="todos"||p.estado===fs);
   });
-  const disponibles=filtered.filter(p=>p.estado==="disponible");
-  const noDisp=filtered.filter(p=>p.estado!=="disponible");
 
-  // Group by modelo
-  function groupBy(arr){const g={};arr.forEach(p=>{const k=(p.marca||"")+" "+(p.modelo||"");g[k]=g[k]||[];g[k].push(p);});return g;}
-  const gDisp=groupBy(disponibles); const gNoDisp=groupBy(noDisp);
+  // Igual que en la app: agrupamos por marca+modelo+almacenamiento+RAM+tipo
+  // (no solo marca+modelo), y mostramos disponibles/total por cada variante exacta.
+  const bySearch=items.filter(p=>{
+    const q=search.toLowerCase();
+    return!q||(p.imei||"").includes(q)||(p.imei2||"").includes(q)||(p.marca||"").toLowerCase().includes(q)||(p.modelo||"").toLowerCase().includes(q)||(p.color||"").toLowerCase().includes(q);
+  });
+  function specKey(p){return (p.marca||"")+"|"+(p.modelo||"")+"|"+(p.almacenamiento||"")+"|"+(p.ram||"")+"|"+(p.tipo||"libre");}
+  const grupos={};
+  bySearch.forEach(p=>{
+    const k=specKey(p);
+    if(!grupos[k])grupos[k]={marca:p.marca,modelo:p.modelo,almacenamiento:p.almacenamiento,ram:p.ram,tipo:p.tipo,items:[]};
+    grupos[k].items.push(p);
+  });
+  const BRAND_COLORS=[C.blue,C.purple,C.green,C.amber,C.cyan,C.red];
+  function brandColor(marca){let h=0;for(const ch of (marca||""))h=(h*31+ch.charCodeAt(0))%997;return BRAND_COLORS[h%BRAND_COLORS.length];}
+  const gruposOrdenados=Object.entries(grupos).sort((a,b)=>((a[1].marca||"")+(a[1].modelo||"")).localeCompare((b[1].marca||"")+(b[1].modelo||"")));
 
   function PhoneCard({p}){
     const isReg=p.tipo==="registrado";
@@ -565,6 +617,7 @@ function Inventario({user}){
       <h2 style={{fontSize:24,fontWeight:900,color:C.text}}>📦 Inventario</h2>
       <div style={{display:"flex",gap:8}}>
         <button onClick={load} style={{background:C.card,border:"1px solid "+C.border,borderRadius:12,padding:"10px 14px",color:C.muted,cursor:"pointer"}}>🔄</button>
+        <button onClick={()=>exportarExcel("inventario",items.map(p=>({IMEI:p.imei||"",IMEI2:p.imei2||"",Marca:p.marca||"",Modelo:p.modelo||"",Color:p.color||"",Almacenamiento:p.almacenamiento||"",RAM:p.ram||"",Precio:p.precio||0,Precio_mayorista:p.precio_mayorista||0,Costo:isAdmin?(p.costo||0):"",Ubicacion:p.ubicacion||"",Tipo:p.tipo||"",Proveedor:p.proveedor||"",Estado:p.estado||"",Fecha_ingreso:p.fecha_ingreso||"",Fecha_venta:p.fecha_venta||""})))} style={{background:C.card,border:"1px solid "+C.border,borderRadius:12,padding:"10px 14px",color:C.muted,cursor:"pointer",fontSize:13}}>📊 Excel</button>
         {isAdmin&&<button onClick={()=>setShowPapelera(true)} style={{background:C.card,border:"1px solid "+C.border,borderRadius:12,padding:"10px 14px",color:C.muted,cursor:"pointer",fontSize:13}}>🗑️ Papelera</button>}
         {canEdit&&<Btn onClick={()=>{setShow(!show);setEditItem(null);setForm(E);setModeloInput("");setMarcaInput("");setColorInput("");setProvInput("");}} small>{show?"✕":"+ Agregar"}</Btn>}
       </div>
@@ -583,27 +636,32 @@ function Inventario({user}){
     <div style={{display:"flex",gap:8,marginBottom:14,overflowX:"auto",paddingBottom:4}}>
       {["todos","disponible","entregado","vendido"].map(f=><button key={f} onClick={()=>setFs(f)} style={{padding:"9px 16px",borderRadius:99,border:"1px solid "+(fs===f?C.blue:C.border),background:fs===f?"rgba(56,189,248,0.15)":"rgba(255,255,255,0.05)",color:fs===f?C.blue:C.muted,cursor:"pointer",fontSize:13,fontWeight:600,whiteSpace:"nowrap"}}>{f.charAt(0).toUpperCase()+f.slice(1)}</button>)}
     </div>
-    {loading?<Spin/>:filtered.length===0?<div style={{textAlign:"center",color:C.muted,padding:40}}>Sin teléfonos</div>:<div>
-      {disponibles.length>0&&<div>
-        <SectionHeader icon="📦" label="Disponibles" count={disponibles.length} color={C.blue} bg={C.blueDim}/>
-        {Object.keys(gDisp).sort().map(k=>{const isOpen=search.trim()!==""||!!expanded["d:"+k];return <div key={k}>
-          <div onClick={()=>toggleGroup("d:"+k)} style={{background:"#1e293b",borderRadius:10,padding:"10px 14px",marginBottom:6,display:"flex",justifyContent:"space-between",alignItems:"center",cursor:"pointer",userSelect:"none"}}>
-            <span style={{color:C.text,fontWeight:700,fontSize:15,display:"flex",alignItems:"center",gap:8}}><span style={{fontSize:12,color:C.muted,transition:"transform 0.15s",display:"inline-block",transform:isOpen?"rotate(90deg)":"rotate(0deg)"}}>▶</span>{k}</span>
-            <span style={{color:C.muted,fontSize:12}}>{gDisp[k].length} unidades</span>
+    {loading?<Spin/>:gruposOrdenados.length===0?<div style={{textAlign:"center",color:C.muted,padding:40}}>Sin teléfonos</div>:<div>
+      {gruposOrdenados.map(([k,g])=>{
+        const itemsFs=g.items.filter(p=>fs==="todos"||p.estado===fs);
+        if(itemsFs.length===0)return null;
+        const disp=g.items.filter(p=>p.estado==="disponible").length;
+        const total=g.items.length;
+        const isOpen=search.trim()!==""||!!expanded[k];
+        const isReg=g.tipo==="registrado";
+        const bc=brandColor(g.marca);
+        return <div key={k}>
+          <div onClick={()=>toggleGroup(k)} style={{background:"#1e293b",borderRadius:10,padding:"10px 14px",marginBottom:6,display:"flex",justifyContent:"space-between",alignItems:"center",cursor:"pointer",userSelect:"none",border:"1px solid "+bc+"33"}}>
+            <div style={{display:"flex",alignItems:"center",gap:8,flexWrap:"wrap",flex:1,minWidth:0}}>
+              <span style={{width:8,height:8,borderRadius:99,background:bc,flexShrink:0}}></span>
+              <span style={{color:bc,fontWeight:700,fontSize:15}}>{g.marca} {g.modelo}</span>
+              {g.almacenamiento&&<span style={{background:"rgba(255,255,255,0.08)",color:C.muted,padding:"2px 8px",borderRadius:6,fontSize:11}}>{g.almacenamiento}</span>}
+              {g.ram&&<span style={{background:C.purpleDim,color:C.purple,padding:"2px 8px",borderRadius:6,fontSize:11}}>{g.ram}</span>}
+              <span style={badge(isReg?"registrado":"libre")}>{isReg?"✅ REG":"📱 LIBRE"}</span>
+            </div>
+            <div style={{display:"flex",alignItems:"center",gap:8,flexShrink:0}}>
+              <span style={{background:"rgba(255,255,255,0.08)",color:C.text,padding:"3px 10px",borderRadius:99,fontSize:12,fontWeight:700}}>{fs==="todos"?disp+"/"+total:itemsFs.length}</span>
+              <span style={{fontSize:12,color:C.muted,transition:"transform 0.15s",display:"inline-block",transform:isOpen?"rotate(90deg)":"rotate(0deg)"}}>▶</span>
+            </div>
           </div>
-          {isOpen&&gDisp[k].map(p=><PhoneCard key={p.id} p={p}/>)}
-        </div>;})}
-      </div>}
-      {noDisp.length>0&&<div style={{marginTop:8}}>
-        <SectionHeader icon="✅" label="Vendidos / Entregados" count={noDisp.length} color={C.red} bg={C.redDim}/>
-        {Object.keys(gNoDisp).sort().map(k=>{const isOpen=search.trim()!==""||!!expanded["n:"+k];return <div key={k}>
-          <div onClick={()=>toggleGroup("n:"+k)} style={{background:"#1e293b",borderRadius:10,padding:"10px 14px",marginBottom:6,display:"flex",justifyContent:"space-between",alignItems:"center",cursor:"pointer",userSelect:"none"}}>
-            <span style={{color:"#94a3b8",fontWeight:700,fontSize:15,display:"flex",alignItems:"center",gap:8}}><span style={{fontSize:12,color:C.muted,transition:"transform 0.15s",display:"inline-block",transform:isOpen?"rotate(90deg)":"rotate(0deg)"}}>▶</span>{k}</span>
-            <span style={{color:C.muted,fontSize:12}}>{gNoDisp[k].length} unidades</span>
-          </div>
-          {isOpen&&gNoDisp[k].map(p=><PhoneCard key={p.id} p={p}/>)}
-        </div>;})}
-      </div>}
+          {isOpen&&itemsFs.map(p=><PhoneCard key={p.id} p={p}/>)}
+        </div>;
+      })}
     </div>}
   </div>;
 }
@@ -706,6 +764,24 @@ function Entregas({user}){
   }
   async function openWA(phone,msg){const clean=phone.replace(/[^0-9]/g,"");let num=clean;if(!num.startsWith("51"))num="51"+num;const uri="whatsapp://send?phone="+num+"&text="+encodeURIComponent(msg);window.open("https://wa.me/"+num+"?text="+encodeURIComponent(msg));}
 
+  function ticketEntrega(d){
+    imprimirTicket("Ticket de entrega",[
+      ["Distribuidor",d.revendedor_nombre],
+      ["Teléfono dist.",d.revendedor_telefono],
+      ["Fecha",d.fecha_entrega],
+      ["Hora",d.hora_entrega],
+      ["Empleado",d.empleado_nombre],
+      ["Modelo",(d.marca||"")+" "+(d.modelo||"")],
+      ["IMEI",d.imei],
+      ["Almacenamiento",d.almacenamiento],
+      ["Precio",(d.precio||0)?"S/."+d.precio.toLocaleString():""],
+      ["Abonado",(d.pagado||0)?"S/."+d.pagado.toLocaleString():"S/.0"],
+      ["Saldo",((d.precio||0)-(d.pagado||0))>0?"S/."+((d.precio||0)-(d.pagado||0)).toLocaleString():"—"],
+      ["Estado",d.estado_pago],
+      ["Notas",d.notas],
+    ],"Conservar hasta confirmar el pago");
+  }
+
   function enFecha(d){
     if(verTodas)return true;
     const f=(d.fecha_entrega||"").substring(0,10);
@@ -770,6 +846,7 @@ function Entregas({user}){
     <div style={{display:"flex",gap:8,marginBottom:14,overflowX:"auto"}}>
       {["todos","pendiente","parcial","pagado"].map(f=><button key={f} onClick={()=>setFs(f)} style={{padding:"9px 16px",borderRadius:99,border:"1px solid "+(fs===f?C.blue:C.border),background:fs===f?"rgba(56,189,248,0.15)":"rgba(255,255,255,0.05)",color:fs===f?C.blue:C.muted,cursor:"pointer",fontSize:13,fontWeight:600,whiteSpace:"nowrap"}}>{f.charAt(0).toUpperCase()+f.slice(1)}</button>)}
       <button onClick={load} style={{padding:"9px 14px",borderRadius:99,border:"1px solid "+C.border,background:"rgba(255,255,255,0.05)",color:C.muted,cursor:"pointer"}}>🔄</button>
+      <button onClick={()=>exportarExcel("entregas",filtered.map(d=>({Fecha:d.fecha_entrega||"",Hora:d.hora_entrega||"",Distribuidor:d.revendedor_nombre||"",Telefono:d.revendedor_telefono||"",Empleado:d.empleado_nombre||"",Marca:d.marca||"",Modelo:d.modelo||"",IMEI:d.imei||"",Almacenamiento:d.almacenamiento||"",Precio:d.precio||0,Abonado:d.pagado||0,Saldo:(d.precio||0)-(d.pagado||0),Metodo_pago:d.metodo_pago||"",Estado:d.estado_pago||"",Notas:d.notas||""})))} style={{padding:"9px 14px",borderRadius:99,border:"1px solid "+C.border,background:"rgba(255,255,255,0.05)",color:C.muted,cursor:"pointer",fontSize:13}}>📊 Excel</button>
     </div>
     {loading?<Spin/>:filtered.length===0?<div style={{textAlign:"center",color:C.muted,padding:40}}>{verTodas?"Sin entregas":"Sin entregas este día"}</div>:filtered.map(d=>{
       const falta=(d.precio||0)-(d.pagado||0);
@@ -788,6 +865,9 @@ function Entregas({user}){
           <span style={{color:C.muted,fontSize:13}}>Abonado: S/.{(d.pagado||0).toLocaleString()}</span>
         </div>
         {falta>0&&<div style={{background:C.redDim,borderRadius:10,padding:"8px 14px",color:C.red,fontWeight:700,marginBottom:12,textAlign:"center"}}>🔴 Debe: S/.{falta.toLocaleString()}</div>}
+        <div style={{display:"flex",flexWrap:"wrap",gap:8,marginBottom:d.estado_pago!=="pagado"&&d.estado_pago!=="devuelto"?8:0}}>
+          <button onClick={()=>ticketEntrega(d)} style={{flex:1,background:"rgba(255,255,255,0.06)",border:"1px solid "+C.border,borderRadius:10,padding:"10px 14px",color:C.text,cursor:"pointer",fontSize:13,fontWeight:700,display:"flex",alignItems:"center",justifyContent:"center",gap:6}}>🖨️ Ticket</button>
+        </div>
         {d.estado_pago!=="pagado"&&d.estado_pago!=="devuelto"&&<div style={{display:"flex",flexWrap:"wrap",gap:8}}>
           <Btn onClick={()=>markPaid(d.id,d.precio)} variant="success" small style={{flex:1}}>✓ Pagado</Btn>
           <Btn onClick={()=>devolver(d.id,d.inventario_id)} variant="danger" small>↩ Dev.</Btn>
@@ -1069,7 +1149,10 @@ function Ventas({user}){
         <Btn onClick={()=>{setShow(false);setForm(E);setAccPrecios({});}} variant="ghost">✕</Btn>
       </div>
     </div>}
-    <div style={{marginBottom:12}}><button onClick={load} style={{background:C.card,border:"1px solid "+C.border,borderRadius:10,padding:"8px 14px",color:C.muted,cursor:"pointer",fontSize:13}}>🔄 Actualizar</button></div>
+    <div style={{marginBottom:12,display:"flex",gap:8}}>
+      <button onClick={load} style={{background:C.card,border:"1px solid "+C.border,borderRadius:10,padding:"8px 14px",color:C.muted,cursor:"pointer",fontSize:13}}>🔄 Actualizar</button>
+      <button onClick={()=>exportarExcel("ventas",activas.map(s=>({Fecha:s.fecha||"",Tienda:s.tienda||"",Cliente:s.cliente||"",Modelo:s.modelo||"",IMEI:s.imei||"",Precio_venta:s.precio_venta||0,Pagado:s.pagado||0,Saldo:(s.precio_venta||0)-(s.pagado||0),Metodo_pago:s.metodo_pago||"",Estado:s.estado_pago||"",Vendedor:s.empleado||"",Notas:s.notas||""})))} style={{background:C.card,border:"1px solid "+C.border,borderRadius:10,padding:"8px 14px",color:C.muted,cursor:"pointer",fontSize:13}}>📊 Excel</button>
+    </div>
     {loading?<Spin/>:(activas.length===0&&anuladas.length===0)?<div style={{textAlign:"center",color:C.muted,padding:40}}>{verTodas?"Sin ventas":"Sin ventas este día"}</div>:Object.keys(grupos).sort().map(tienda=>{
       const vs=grupos[tienda];
       const tot=vs.reduce((a,s)=>a+(s.precio_venta||0),0);
