@@ -617,7 +617,7 @@ function Inventario({user}){
       <h2 style={{fontSize:24,fontWeight:900,color:C.text}}>📦 Inventario</h2>
       <div style={{display:"flex",gap:8}}>
         <button onClick={load} style={{background:C.card,border:"1px solid "+C.border,borderRadius:12,padding:"10px 14px",color:C.muted,cursor:"pointer"}}>🔄</button>
-        <button onClick={()=>exportarExcel("inventario",items.map(p=>({IMEI:p.imei||"",IMEI2:p.imei2||"",Marca:p.marca||"",Modelo:p.modelo||"",Color:p.color||"",Almacenamiento:p.almacenamiento||"",RAM:p.ram||"",Precio:p.precio||0,Precio_mayorista:p.precio_mayorista||0,Costo:isAdmin?(p.costo||0):"",Ubicacion:p.ubicacion||"",Tipo:p.tipo||"",Proveedor:p.proveedor||"",Estado:p.estado||"",Fecha_ingreso:p.fecha_ingreso||"",Fecha_venta:p.fecha_venta||""})))} style={{background:C.card,border:"1px solid "+C.border,borderRadius:12,padding:"10px 14px",color:C.muted,cursor:"pointer",fontSize:13}}>📊 Excel</button>
+        {isAdmin&&<button onClick={()=>exportarExcel("inventario",items.map(p=>({IMEI:p.imei||"",IMEI2:p.imei2||"",Marca:p.marca||"",Modelo:p.modelo||"",Color:p.color||"",Almacenamiento:p.almacenamiento||"",RAM:p.ram||"",Precio:p.precio||0,Precio_mayorista:p.precio_mayorista||0,Costo:p.costo||0,Ubicacion:p.ubicacion||"",Tipo:p.tipo||"",Proveedor:p.proveedor||"",Estado:p.estado||"",Fecha_ingreso:p.fecha_ingreso||"",Fecha_venta:p.fecha_venta||""})))} style={{background:C.card,border:"1px solid "+C.border,borderRadius:12,padding:"10px 14px",color:C.muted,cursor:"pointer",fontSize:13}}>📊 Excel</button>}
         {isAdmin&&<button onClick={()=>setShowPapelera(true)} style={{background:C.card,border:"1px solid "+C.border,borderRadius:12,padding:"10px 14px",color:C.muted,cursor:"pointer",fontSize:13}}>🗑️ Papelera</button>}
         {canEdit&&<Btn onClick={()=>{setShow(!show);setEditItem(null);setForm(E);setModeloInput("");setMarcaInput("");setColorInput("");setProvInput("");}} small>{show?"✕":"+ Agregar"}</Btn>}
       </div>
@@ -846,7 +846,7 @@ function Entregas({user}){
     <div style={{display:"flex",gap:8,marginBottom:14,overflowX:"auto"}}>
       {["todos","pendiente","parcial","pagado"].map(f=><button key={f} onClick={()=>setFs(f)} style={{padding:"9px 16px",borderRadius:99,border:"1px solid "+(fs===f?C.blue:C.border),background:fs===f?"rgba(56,189,248,0.15)":"rgba(255,255,255,0.05)",color:fs===f?C.blue:C.muted,cursor:"pointer",fontSize:13,fontWeight:600,whiteSpace:"nowrap"}}>{f.charAt(0).toUpperCase()+f.slice(1)}</button>)}
       <button onClick={load} style={{padding:"9px 14px",borderRadius:99,border:"1px solid "+C.border,background:"rgba(255,255,255,0.05)",color:C.muted,cursor:"pointer"}}>🔄</button>
-      <button onClick={()=>exportarExcel("entregas",filtered.map(d=>({Fecha:d.fecha_entrega||"",Hora:d.hora_entrega||"",Distribuidor:d.revendedor_nombre||"",Telefono:d.revendedor_telefono||"",Empleado:d.empleado_nombre||"",Marca:d.marca||"",Modelo:d.modelo||"",IMEI:d.imei||"",Almacenamiento:d.almacenamiento||"",Precio:d.precio||0,Abonado:d.pagado||0,Saldo:(d.precio||0)-(d.pagado||0),Metodo_pago:d.metodo_pago||"",Estado:d.estado_pago||"",Notas:d.notas||""})))} style={{padding:"9px 14px",borderRadius:99,border:"1px solid "+C.border,background:"rgba(255,255,255,0.05)",color:C.muted,cursor:"pointer",fontSize:13}}>📊 Excel</button>
+      {isAdmin&&<button onClick={()=>exportarExcel("entregas",filtered.map(d=>({Fecha:d.fecha_entrega||"",Hora:d.hora_entrega||"",Distribuidor:d.revendedor_nombre||"",Telefono:d.revendedor_telefono||"",Empleado:d.empleado_nombre||"",Marca:d.marca||"",Modelo:d.modelo||"",IMEI:d.imei||"",Almacenamiento:d.almacenamiento||"",Precio:d.precio||0,Abonado:d.pagado||0,Saldo:(d.precio||0)-(d.pagado||0),Metodo_pago:d.metodo_pago||"",Estado:d.estado_pago||"",Notas:d.notas||""})))} style={{padding:"9px 14px",borderRadius:99,border:"1px solid "+C.border,background:"rgba(255,255,255,0.05)",color:C.muted,cursor:"pointer",fontSize:13}}>📊 Excel</button>}
     </div>
     {loading?<Spin/>:filtered.length===0?<div style={{textAlign:"center",color:C.muted,padding:40}}>{verTodas?"Sin entregas":"Sin entregas este día"}</div>:filtered.map(d=>{
       const falta=(d.precio||0)-(d.pagado||0);
@@ -1151,7 +1151,7 @@ function Ventas({user}){
     </div>}
     <div style={{marginBottom:12,display:"flex",gap:8}}>
       <button onClick={load} style={{background:C.card,border:"1px solid "+C.border,borderRadius:10,padding:"8px 14px",color:C.muted,cursor:"pointer",fontSize:13}}>🔄 Actualizar</button>
-      <button onClick={()=>exportarExcel("ventas",activas.map(s=>({Fecha:s.fecha||"",Tienda:s.tienda||"",Cliente:s.cliente||"",Modelo:s.modelo||"",IMEI:s.imei||"",Precio_venta:s.precio_venta||0,Pagado:s.pagado||0,Saldo:(s.precio_venta||0)-(s.pagado||0),Metodo_pago:s.metodo_pago||"",Estado:s.estado_pago||"",Vendedor:s.empleado||"",Notas:s.notas||""})))} style={{background:C.card,border:"1px solid "+C.border,borderRadius:10,padding:"8px 14px",color:C.muted,cursor:"pointer",fontSize:13}}>📊 Excel</button>
+      {isAdmin&&<button onClick={()=>exportarExcel("ventas",activas.map(s=>({Fecha:s.fecha||"",Tienda:s.tienda||"",Cliente:s.cliente||"",Modelo:s.modelo||"",IMEI:s.imei||"",Precio_venta:s.precio_venta||0,Pagado:s.pagado||0,Saldo:(s.precio_venta||0)-(s.pagado||0),Metodo_pago:s.metodo_pago||"",Estado:s.estado_pago||"",Vendedor:s.empleado||"",Notas:s.notas||""})))} style={{background:C.card,border:"1px solid "+C.border,borderRadius:10,padding:"8px 14px",color:C.muted,cursor:"pointer",fontSize:13}}>📊 Excel</button>}
     </div>
     {loading?<Spin/>:(activas.length===0&&anuladas.length===0)?<div style={{textAlign:"center",color:C.muted,padding:40}}>{verTodas?"Sin ventas":"Sin ventas este día"}</div>:Object.keys(grupos).sort().map(tienda=>{
       const vs=grupos[tienda];
@@ -1237,7 +1237,10 @@ function Deudores({user}){
     <Toast msg={toast} onClose={()=>setToast(null)}/>
     <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:10}}>
       <h2 style={{fontSize:24,fontWeight:900}}>🔴 Deudores</h2>
-      <button onClick={load} style={{background:C.card,border:"1px solid "+C.border,borderRadius:10,padding:"8px 14px",color:C.muted,cursor:"pointer"}}>🔄</button>
+      <div style={{display:"flex",gap:8}}>
+        <button onClick={load} style={{background:C.card,border:"1px solid "+C.border,borderRadius:10,padding:"8px 14px",color:C.muted,cursor:"pointer"}}>🔄</button>
+        <button onClick={()=>{const filas=[];grupos.forEach(g=>g.pend.forEach(e=>filas.push({Distribuidor:g.dist.nombre||"",Telefono:g.dist.telefono||"",Fecha_entrega:e.fecha_entrega||"",Marca:e.marca||"",Modelo:e.modelo||"",IMEI:e.imei||"",Precio:e.precio||0,Abonado:e.pagado||0,Saldo:(e.precio||0)-(e.pagado||0),Estado:e.estado_pago||"",Empleado:e.empleado_nombre||""})));exportarExcel("deudores",filas);}} style={{background:C.card,border:"1px solid "+C.border,borderRadius:10,padding:"8px 14px",color:C.muted,cursor:"pointer",fontSize:13}}>📊 Excel</button>
+      </div>
     </div>
     <div style={{background:C.redDim,color:C.red,fontSize:14,fontWeight:700,padding:"6px 14px",borderRadius:99,display:"inline-block",marginBottom:14}}>Total: S/.{totalGlobal.toLocaleString()}</div>
     <input style={{...IS,marginBottom:14}} placeholder="🔍 Buscar distribuidor..." value={search} onChange={e=>setSearch(e.target.value)}/>
