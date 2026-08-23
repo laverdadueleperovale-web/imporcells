@@ -636,8 +636,8 @@ function Entregas({user}){
   function handleQR(imeiOrArr){
     const imei=Array.isArray(imeiOrArr)?imeiOrArr[0]:imeiOrArr;
     setShowQR(false);
-    const found=inv.find(p=>p.imei===imei);
-    if(found){setForm(p=>({...p,inv_id:found.id,marca:found.marca||"",modelo:found.modelo||"",imei:found.imei||"",almacenamiento:found.almacenamiento||"",precio:(found.precio_mayorista>0?found.precio_mayorista:found.precio)||""}));if(!show)setShow(true);setToast({t:"ok",m:"✅ "+found.marca+" "+found.modelo+" cargado"});}
+    const found=inv.find(p=>p.imei===imei||p.imei2===imei);
+    if(found){setForm(p=>({...p,inv_id:found.id,marca:found.marca||"",modelo:found.modelo||"",imei:found.imei||imei,almacenamiento:found.almacenamiento||"",precio:(found.precio_mayorista>0?found.precio_mayorista:found.precio)||""}));if(!show)setShow(true);setToast({t:"ok",m:"✅ "+found.marca+" "+found.modelo+" cargado"});}
     else{ff("imei")(imei);setToast({t:"ok",m:"IMEI escaneado: "+imei});}
   }
 
@@ -693,8 +693,10 @@ function Entregas({user}){
         await api.patch("inventario",invId,{estado:"disponible"});
         restaurado=true;
       }else if(d&&d.imei){
-        // Entregas antiguas sin inventario_id guardado: buscamos por IMEI como respaldo.
-        const found=await api.get("inventario","?imei=eq."+encodeURIComponent(d.imei));
+        // Entregas antiguas sin inventario_id guardado: buscamos por IMEI como respaldo,
+        // revisando tanto imei como imei2 porque no sabemos cuál de los dos se guardó.
+        const encI=encodeURIComponent(d.imei);
+        const found=await api.get("inventario","?or=(imei.eq."+encI+",imei2.eq."+encI+")");
         if(found&&found[0]){await api.patch("inventario",found[0].id,{estado:"disponible"});restaurado=true;}
       }
     }catch(e){}
@@ -738,7 +740,7 @@ function Entregas({user}){
         <label style={LS}>Del inventario (opcional)</label>
         <select style={{...IS,appearance:"none"}} value={form.inv_id} onChange={e=>{const ph=inv.find(p=>p.id===e.target.value);if(ph)setForm(p=>({...p,inv_id:e.target.value,marca:ph.marca||"",modelo:ph.modelo||"",imei:ph.imei||"",almacenamiento:ph.almacenamiento||"",precio:(ph.precio_mayorista>0?ph.precio_mayorista:ph.precio)||""}));else ff("inv_id")("");}}>
           <option value="">— Manual —</option>
-          {inv.map(p=><option key={p.id} value={p.id}>{p.marca} {p.modelo} {p.almacenamiento} — IMEI: {p.imei||"sin IMEI"}</option>)}
+          {inv.map(p=><option key={p.id} value={p.id}>{p.marca} {p.modelo} {p.almacenamiento} — IMEI: {p.imei||"sin IMEI"}{p.imei2?" / IMEI2: "+p.imei2:""}</option>)}
         </select>
       </div>
       <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12,marginBottom:12}}>
@@ -838,7 +840,7 @@ function Ventas({user}){
   }
   useEffect(()=>{load();},[]);
 
-  function handleQR(imeiOrArr){const imei=Array.isArray(imeiOrArr)?imeiOrArr[0]:imeiOrArr;setShowQR(false);const found=inv.find(p=>p.imei===imei);if(found){setForm(p=>({...p,inv_id:found.id,modelo:found.marca+" "+found.modelo,imei:found.imei,precio:found.precio}));setShow(true);setToast({t:"ok",m:"✅ "+found.marca+" "+found.modelo});}else{setToast({t:"error",m:"IMEI no encontrado"});}}
+  function handleQR(imeiOrArr){const imei=Array.isArray(imeiOrArr)?imeiOrArr[0]:imeiOrArr;setShowQR(false);const found=inv.find(p=>p.imei===imei||p.imei2===imei);if(found){setForm(p=>({...p,inv_id:found.id,modelo:found.marca+" "+found.modelo,imei:found.imei||imei,precio:found.precio}));setShow(true);setToast({t:"ok",m:"✅ "+found.marca+" "+found.modelo});}else{setToast({t:"error",m:"IMEI no encontrado"});}}
 
   async function submit(){
     if(!form.modelo.trim()){setToast({t:"error",m:"El Modelo es obligatorio"});return;}
@@ -901,8 +903,10 @@ function Ventas({user}){
       if(s.inventario_id){
         await api.patch("inventario",s.inventario_id,{estado:"disponible",fecha_venta:null});
       }else if(s.imei){
-        // Ventas antiguas o manuales sin inventario_id guardado: buscamos por IMEI como respaldo.
-        const found=await api.get("inventario","?imei=eq."+encodeURIComponent(s.imei));
+        // Ventas antiguas o manuales sin inventario_id guardado: buscamos por IMEI como respaldo,
+        // revisando tanto imei como imei2 porque no sabemos cuál de los dos se guardó.
+        const encI=encodeURIComponent(s.imei);
+        const found=await api.get("inventario","?or=(imei.eq."+encI+",imei2.eq."+encI+")");
         if(found&&found[0])await api.patch("inventario",found[0].id,{estado:"disponible",fecha_venta:null});
       }
     }catch(e){}
@@ -1009,7 +1013,7 @@ function Ventas({user}){
         <label style={LS}>Del inventario (opcional)</label>
         <select style={{...IS,appearance:"none"}} value={form.inv_id} onChange={e=>{const ph=inv.find(p=>p.id===e.target.value);if(ph)setForm(p=>({...p,inv_id:e.target.value,modelo:ph.marca+" "+ph.modelo,imei:ph.imei||"",precio:ph.precio}));else ff("inv_id")("");}}>
           <option value="">— Manual —</option>
-          {inv.map(p=><option key={p.id} value={p.id}>{p.marca} {p.modelo} {p.almacenamiento} — IMEI: {p.imei||"sin IMEI"}</option>)}
+          {inv.map(p=><option key={p.id} value={p.id}>{p.marca} {p.modelo} {p.almacenamiento} — IMEI: {p.imei||"sin IMEI"}{p.imei2?" / IMEI2: "+p.imei2:""}</option>)}
         </select>
       </div>
       <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12,marginBottom:12}}>
