@@ -144,6 +144,28 @@ function Field({label,value,onChange,type,placeholder,options}){
   return <div><label style={LS}>{label}</label><input style={IS} type={type||"text"} value={value||""} placeholder={placeholder} onChange={e=>onChange&&onChange(e.target.value)}/></div>;
 }
 
+// Campo de texto especial para IMEI, pensado para pistolas escaneadoras.
+// Un <input value={...}> normal de React se redibuja en cada tecla, y las
+// pistolas mandan las 15 cifras casi instantáneas — en ese ida y vuelta con
+// React se pierden los caracteres después del primero. Este campo NO está
+// controlado por React en cada tecla (usa defaultValue), así que el
+// dispositivo escribe directo sobre el campo sin pelearse con re-renders.
+// Solo sincronizamos el valor hacia el campo cuando cambia desde AFUERA
+// (autocompletado al escanear con cámara, o al limpiar el formulario).
+function ImeiInput({value,onChange,placeholder,style}){
+  const ref=useRef(null);
+  const ultimoPropio=useRef(value);
+  useEffect(()=>{
+    if(ref.current&&value!==ultimoPropio.current&&ref.current.value!==(value||"")){
+      ref.current.value=value||"";
+    }
+    ultimoPropio.current=value;
+  },[value]);
+  return <input ref={ref} style={{...IS,...style}} defaultValue={value||""} placeholder={placeholder||"15 dígitos"}
+    inputMode="numeric" autoComplete="off" autoCorrect="off" spellCheck="false"
+    onChange={e=>{ultimoPropio.current=e.target.value;onChange&&onChange(e.target.value);}}/>;
+}
+
 function QRScanner({onScan,onClose}){
   const [found,setFound]=useState([]); // hasta 2 IMEIs válidos detectados
   const [rejected,setRejected]=useState(null);
@@ -226,7 +248,18 @@ function QRScanner({onScan,onClose}){
       }
     }
     tryStart();
-    return()=>{cancelled=true;scanner.stop().catch(()=>{});};
+    return()=>{
+      cancelled=true;
+      // scanner.stop() puede tronar de inmediato (no como promesa, sino como
+      // error sincrónico) si la cámara nunca llegó a prender — por ejemplo
+      // cuando el permiso fue denegado. Sin este try/catch, ese error se
+      // escapaba del cleanup de React y tumbaba toda la aplicación, dejando
+      // la pantalla colgada hasta recargar.
+      try{
+        const p=scanner.stop();
+        if(p&&typeof p.catch==="function")p.catch(()=>{});
+      }catch(e){}
+    };
   },[]);
   function reset(){foundRef.current=[];setFound([]);setRejected(null);setRejectedHint(null);}
   function confirm(){
@@ -542,14 +575,14 @@ function Inventario({user}){
       <div style={{marginBottom:12}}>
         <label style={LS}>IMEI</label>
         <div style={{display:"flex",gap:8}}>
-          <input style={{...IS,flex:1}} value={form.imei} placeholder="15 dígitos" onChange={e=>ff("imei")(e.target.value)}/>
+          <ImeiInput value={form.imei} onChange={ff("imei")} style={{flex:1}}/>
           <button onClick={()=>setShowQR(true)} style={{background:C.blueDim,border:"2px solid "+C.blue,borderRadius:12,padding:"0 16px",cursor:"pointer",fontSize:20,color:C.blue}}>⬛</button>
         </div>
       </div>
       <div style={{marginBottom:12}}>
         <label style={LS}>IMEI 2 (opcional, dual SIM)</label>
         <div style={{display:"flex",gap:8}}>
-          <input style={{...IS,flex:1}} value={form.imei2||""} placeholder="15 dígitos" onChange={e=>ff("imei2")(e.target.value)}/>
+          <ImeiInput value={form.imei2} onChange={ff("imei2")} style={{flex:1}}/>
           <button onClick={()=>setShowQR2(true)} style={{background:C.purpleDim,border:"2px solid "+C.purple,borderRadius:12,padding:"0 16px",cursor:"pointer",fontSize:20,color:C.purple}}>⬛</button>
         </div>
       </div>
@@ -821,7 +854,7 @@ function Entregas({user}){
       </div>
       <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12,marginBottom:12}}>
         <Field label="Modelo ★" value={form.modelo} onChange={ff("modelo")} placeholder="iPhone 17 Pro"/>
-        <div><label style={LS}>IMEI ★</label><div style={{display:"flex",gap:8}}><input style={{...IS,flex:1}} value={form.imei} placeholder="15 dígitos" onChange={e=>ff("imei")(e.target.value)}/><button onClick={()=>setShowQR(true)} style={{background:C.blueDim,border:"1px solid "+C.blue,borderRadius:10,padding:"0 12px",cursor:"pointer",color:C.blue}}>⬛</button></div></div>
+        <div><label style={LS}>IMEI ★</label><div style={{display:"flex",gap:8}}><ImeiInput value={form.imei} onChange={ff("imei")} style={{flex:1}}/><button onClick={()=>setShowQR(true)} style={{background:C.blueDim,border:"1px solid "+C.blue,borderRadius:10,padding:"0 12px",cursor:"pointer",color:C.blue}}>⬛</button></div></div>
         <Field label="Precio (S/.) ★" value={form.precio} onChange={ff("precio")} type="number"/>
         <Field label="Abono (S/.)" value={form.pagado} onChange={ff("pagado")} type="number"/>
       </div>
@@ -1099,7 +1132,7 @@ function Ventas({user}){
       <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12,marginBottom:12}}>
         <Field label="Tienda" value={form.tienda} onChange={ff("tienda")} options={TIENDAS_EMP}/>
         <Field label="Modelo ★" value={form.modelo} onChange={ff("modelo")} placeholder="iPhone 17 Pro"/>
-        <Field label="IMEI" value={form.imei} onChange={ff("imei")} placeholder="15 dígitos"/>
+        <div><label style={LS}>IMEI</label><ImeiInput value={form.imei} onChange={ff("imei")}/></div>
         <Field label="Cliente" value={form.cliente} onChange={ff("cliente")} placeholder="Nombre"/>
         <Field label="Precio (S/.) ★" value={form.precio} onChange={ff("precio")} type="number"/>
       </div>
