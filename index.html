@@ -27,14 +27,27 @@ input,select,button,textarea{font-family:inherit;}
 .su{animation:slideUp 0.2s ease;}
 ::-webkit-scrollbar{width:0;}
 input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-spin-button{-webkit-appearance:none;}
+.app-shell{display:flex;flex-direction:column;height:100vh;height:100dvh;}
+.app-body{flex:1;min-height:0;display:flex;flex-direction:column;}
+.app-content{flex:1;min-height:0;overflow:hidden;display:flex;flex-direction:column;order:1;}
+.app-nav{order:2;}
+.pc-cards{display:block;}
 @media (min-width:900px){
-  html,body{overflow:auto;}
-  .app-header{order:0;}
-  .app-nav{order:1;border-top:none !important;border-bottom:1px solid rgba(99,179,237,0.15);flex-direction:row;justify-content:center;padding-bottom:10px !important;padding-top:6px;gap:4px;}
-  .app-content{order:2;max-width:1200px;margin:0 auto;width:100%;}
-  .app-nav-btn{flex:none !important;flex-direction:row !important;min-height:auto !important;padding:10px 20px !important;gap:8px !important;}
-  .app-nav-btn .nav-icon{font-size:19px !important;}
+  .app-body{flex-direction:row;}
+  .app-nav{order:0;width:214px;flex-shrink:0;flex-direction:column !important;border-top:none !important;border-right:1px solid rgba(99,179,237,0.15);padding:14px 10px !important;gap:6px;overflow-y:auto;background:#0d1424;}
+  .app-content{order:1;}
+  .app-content>div{padding:24px 36px !important;}
+  .app-nav-btn{flex:none !important;flex-direction:row !important;justify-content:flex-start !important;min-height:auto !important;padding:13px 16px !important;gap:12px !important;border-radius:12px !important;}
+  .app-nav-btn.activo{background:rgba(56,189,248,0.14) !important;}
+  .app-nav-btn .nav-icon{font-size:20px !important;}
+  .app-nav-btn span:last-child{font-size:14px !important;}
   .app-nav-underline{display:none !important;}
+  .pc-cards{display:grid;grid-template-columns:1fr 1fr;gap:10px;}
+  .pc-stats{grid-template-columns:repeat(4,1fr) !important;}
+  .sheet{max-width:680px;margin:0 auto;border-radius:24px !important;}
+}
+@media (min-width:1500px){
+  .app-content>div{padding-left:calc((100% - 1300px)/2) !important;padding-right:calc((100% - 1300px)/2) !important;}
 }
 </style>
 </head>
@@ -50,6 +63,22 @@ async function dbq(t,m,b,f){
   const tx=await r.text();return tx?JSON.parse(tx):[];
 }
 const api={get:(t,f)=>dbq(t,"GET",null,f||""),post:(t,b)=>dbq(t,"POST",b,""),patch:(t,id,b)=>dbq(t,"PATCH",b,"?id=eq."+id),del:(t,id)=>dbq(t,"DELETE",null,"?id=eq."+id)};
+
+// Supabase/PostgREST solo devuelve 1000 filas por consulta por defecto — si
+// una tabla ya pasa de esa cantidad (como inventario), una consulta normal
+// se corta ahí en silencio, sin avisar. Esto pagina en tandas de 1000 hasta
+// traer todo, igual que se corrigió en la app de Android.
+async function getAll(t,f){
+  let all=[];let offset=0;const size=1000;
+  while(true){
+    const sep=(f&&f.includes("?"))?"&":"?";
+    const page=await api.get(t,(f||"")+sep+"limit="+size+"&offset="+offset);
+    all=all.concat(page);
+    if(page.length<size)break;
+    offset+=size;
+  }
+  return all;
+}
 
 // Exporta un array de objetos a un archivo Excel (.xlsx) real, usando SheetJS.
 // filename sin extensión. Se descarga directo al dispositivo (PC o iPhone).
@@ -97,6 +126,107 @@ function imprimirTicket(titulo,filas,notaFinal){
 function peruNow(){return new Date(Date.now()-5*60*60*1000);}
 function fmtHora(iso){if(!iso)return"";try{const d=new Date(new Date(iso).getTime()-5*60*60*1000);return d.getUTCHours().toString().padStart(2,"0")+":"+d.getUTCMinutes().toString().padStart(2,"0");}catch(e){return"";}}
 function fechaHoyPeru(){return peruNow().toISOString().substring(0,10);}
+function horaNowPeru(){const n=peruNow();return n.getUTCHours().toString().padStart(2,"0")+":"+n.getUTCMinutes().toString().padStart(2,"0");}
+function haceDias(n){const d=peruNow();d.setUTCDate(d.getUTCDate()-n);return d.toISOString().substring(0,10);}
+// Hora de una venta: la que se anotó al registrar (hora_venta) o, si no hay, la de creación.
+function horaDe(s){return s&&s.hora_venta?s.hora_venta:fmtHora(s&&s.created_at);}
+
+// Columnas del inventario SIN costo ni proveedor. Quien no es admin nunca recibe
+// el precio de compra desde el servidor (no solo se esconde en pantalla).
+const COLS_SIN_COSTO="id,imei,imei2,marca,modelo,color,almacenamiento,precio,precio_mayorista,ubicacion,estado,created_at,foto,notas,tipo,ram,fecha_ingreso,fecha_venta,eliminado,agregado_por,vendido_por,cliente_final,tienda_venta";
+function invSel(u){
+  if(u&&u.rol==="admin")return "";
+  if(u&&u.rol==="consulta")return "&select="+COLS_SIN_COSTO.replace("precio_mayorista,","");
+  return "&select="+COLS_SIN_COSTO;
+}
+
+// ─── Tickets de entrega (impresora térmica 80 mm o 58 mm) ───
+function ticketAncho(){try{return localStorage.getItem("ticket_papel")==="58"?58:80;}catch(e){return 80;}}
+function setTicketAncho(v){try{localStorage.setItem("ticket_papel",String(v));}catch(e){}}
+function abrirVentanaImpresion(){
+  const w=window.open("","_blank","width=460,height=720");
+  if(w){try{w.document.open();w.document.write("<html><body style='font-family:sans-serif;padding:24px'>Preparando ticket...</body></html>");w.document.close();}catch(e){}}
+  return w;
+}
+function escHtml(t){return String(t==null?"":t).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");}
+function money(n){return "S/."+(Number(n)||0).toLocaleString("es-PE");}
+function htmlTicketBase(w,cuerpo,titulo){
+  const fs=w===80?13:11;
+  return "<!DOCTYPE html><html><head><meta charset='UTF-8'/><title>"+escHtml(titulo)+"</title><style>"+
+   "@page{size:"+w+"mm auto;margin:0}"+
+   "*{box-sizing:border-box}"+
+   "body{margin:0 auto;width:"+(w-6)+"mm;font-family:'Courier New',monospace;font-size:"+fs+"px;color:#000;line-height:1.25}"+
+   ".t{padding:3mm 0;page-break-after:always}"+
+   ".t:last-of-type{page-break-after:auto}"+
+   ".c{text-align:center}.b{font-weight:700}.big{font-size:"+(fs+5)+"px}"+
+   ".r{display:flex;justify-content:space-between;gap:6px;padding:2px 0}"+
+   ".r span:last-child{text-align:right;font-weight:700;word-break:break-all}"+
+   "hr{border:0;border-top:1px dashed #000;margin:6px 0}"+
+   ".firma{border-bottom:1px solid #000;height:34px;margin:6px 0 2px}"+
+   "@media screen{body{background:#fff;padding:8px}}"+
+   "</style></head><body>"+cuerpo+
+   "<scr"+"ipt>window.onload=function(){setTimeout(function(){window.print();},350);};</scr"+"ipt></body></html>";
+}
+function escribirEnVentana(win,html){
+  if(!win){alert("Habilitá las ventanas emergentes de esta página para poder imprimir");return;}
+  try{win.document.open();win.document.write(html);win.document.close();}catch(e){}
+}
+function filasTicket(filas){
+  return filas.filter(f=>f&&f[1]!==""&&f[1]!=null).map(([l,v])=>"<div class='r'><span>"+escHtml(l)+"</span><span>"+escHtml(v)+"</span></div>").join("");
+}
+function ticketEntregaHTML(d,numero,esReimpresion){
+  const w=ticketAncho();
+  const num="N° "+String(numero||0).padStart(4,"0");
+  const saldo=(d.precio||0)-(d.pagado||0);
+  function una(rotulo){
+    return "<div class='t'>"+
+     "<div class='c b big'>IMPORTCELLS</div>"+
+     "<div class='c'>Oficina PS</div>"+
+     "<div class='c b'>TICKET DE ENTREGA</div>"+
+     "<div class='c b big'>"+num+"</div>"+
+     (esReimpresion?"<div class='c b'>** REIMPRESIÓN **</div>":"")+
+     "<hr>"+
+     filasTicket([["Fecha",d.fecha_entrega],["Hora",d.hora_entrega],["Distribuidor",d.revendedor_nombre],["Teléfono",d.revendedor_telefono],["Equipo",((d.marca||"")+" "+(d.modelo||"")).trim()],["Almac.",d.almacenamiento],["IMEI",d.imei],["Precio",money(d.precio)],["Abonado",money(d.pagado)],["Saldo",saldo>0?money(saldo):"—"],["Estado",d.estado_pago],["Atendió",d.empleado_nombre],["Notas",d.notas]])+
+     "<hr>"+
+     "<div>Recibí conforme:</div><div class='firma'></div><div>Nombre / DNI:</div><div class='firma'></div>"+
+     "<div class='c b' style='margin-top:6px'>"+rotulo+"</div>"+
+     "</div>";
+  }
+  return htmlTicketBase(w,una("*** COPIA CLIENTE ***")+una("*** COPIA OFICINA ***"),"Ticket entrega "+num);
+}
+function cierreEntregasHTML(fecha,rows,quien){
+  const w=ticketAncho();
+  const vivas=rows.filter(r=>r.estado!=="devuelto");
+  const sumP=vivas.reduce((a,r)=>a+(r.precio||0),0);
+  const sumA=vivas.reduce((a,r)=>a+(r.pagado||0),0);
+  const lineas=rows.map(r=>"<div style='padding:3px 0;border-bottom:1px dotted #000'>"+
+    "<div class='r'><span>N° "+String(r.n).padStart(4,"0")+" "+escHtml(r.hora||"")+"</span><span>"+money(r.precio)+"</span></div>"+
+    "<div>"+escHtml(r.dist||"")+"</div><div>"+escHtml(r.modelo||"")+"</div>"+
+    "<div>IMEI "+escHtml(r.imei||"")+"</div>"+
+    "<div>Abonó "+money(r.pagado)+(r.estado==="devuelto"?" — DEVUELTO":"")+"</div></div>").join("");
+  const cuerpo="<div class='t'>"+
+    "<div class='c b big'>IMPORTCELLS</div><div class='c'>Oficina PS</div>"+
+    "<div class='c b'>CIERRE DE ENTREGAS</div><div class='c'>"+escHtml(fecha)+"</div><hr>"+
+    lineas+"<hr>"+
+    filasTicket([["Entregas",String(vivas.length)],["Valor total",money(sumP)],["Abonado",money(sumA)],["Por cobrar",money(sumP-sumA)],["Imprimió",quien||""]])+
+    "<hr><div>Contar las copias físicas: deben ser "+vivas.length+".</div>"+
+    "<div>Firma encargado:</div><div class='firma'></div></div>";
+  return htmlTicketBase(w,cuerpo,"Cierre entregas "+fecha);
+}
+// El número del ticket es el orden de la entrega dentro de su día (1, 2, 3...).
+async function numeroTicket(d){
+  try{
+    const dia=(d.fecha_entrega||fechaHoyPeru()).substring(0,10);
+    const r=await api.get("entregas","?fecha_entrega=eq."+dia+"&select=id&order=created_at.asc");
+    const i=r.findIndex(x=>x.id===d.id);
+    return i>=0?i+1:r.length;
+  }catch(e){return 0;}
+}
+// Cada cobro de una entrega (al entregar o después) queda en pagos_entregas
+// con su fecha y medio de pago: de ahí sale la caja "Oficina PS".
+async function registrarPagoEntrega(e,monto,metodo,user){
+  try{await api.post("pagos_entregas",{entrega_id:e.id,revendedor_nombre:e.revendedor_nombre||"",marca:e.marca||"",modelo:e.modelo||"",monto:monto,pago_efectivo:metodo==="efectivo"?monto:0,pago_yape:metodo==="yape"?monto:0,pago_transferencia:metodo==="transferencia"?monto:0,fecha:fechaHoyPeru(),empleado:(user&&user.nombre)||""});}catch(err){}
+}
 
 const C={bg:"#0a0f1e",surface:"#111827",card:"rgba(17,24,39,0.97)",border:"rgba(99,179,237,0.15)",blue:"#38bdf8",blueDim:"rgba(56,189,248,0.12)",green:"#4ade80",greenDim:"rgba(74,222,128,0.12)",red:"#f87171",redDim:"rgba(248,113,113,0.15)",amber:"#fbbf24",amberDim:"rgba(251,191,36,0.12)",purple:"#a78bfa",purpleDim:"rgba(167,139,250,0.12)",text:"#e2e8f0",muted:"#64748b",cyan:"#38bdf8"};
 const IS={background:"rgba(255,255,255,0.06)",border:"1px solid rgba(99,179,237,0.2)",borderRadius:12,padding:"14px 16px",color:C.text,fontSize:16,outline:"none",width:"100%",WebkitAppearance:"none"};
@@ -105,27 +235,16 @@ const KS={background:C.card,border:"1px solid "+C.border,borderRadius:16,padding
 // Subí este número cada vez que subís un index.html nuevo — se ve chiquito
 // en la esquina de la app (login y header), así siempre podés confirmar de
 // una mirada si el cambio realmente cargó, sin adivinar por la memoria caché.
-const APP_VERSION="v2026.08.23-1";
-const TIENDAS=["Almacén Central","NM 3","NM A6","NM D5","PD C","PD S"];
+const APP_VERSION="v2026.12.16-1";
+const TIENDAS=["Almacén Central","Oficina PS","NM 3","NM A6","NM D5","PD C","PD S"];
 const TIENDAS_EMP=["NM 3","NM A6","NM D5","PD C","PD S"];
 const MARCAS=["Apple","Samsung","Xiaomi","Motorola","Huawei","OnePlus","Google","Sony","Realme","OPPO","Vivo","Nokia","Honor","Tecno","Infinix"];
 const ALMS=["32GB","64GB","128GB","256GB","512GB","1TB"];
 const RAMS=["2GB","3GB","4GB","6GB","8GB","12GB","16GB","24GB"];
 const COLORES=["Negro","Blanco","Azul","Rojo","Verde","Morado","Rosa","Dorado","Plateado","Gris","Titanio","Celeste","Naranja"];
 const ACCS=["Funda","Protector de pantalla","Cargador","Audífonos","Cable USB","Otros"];
-const INIT_USERS=[
-  {nombre:"Anthony",username:"anthony",password:"tonny@",rol:"admin",tienda:null},
-  {nombre:"Linet",username:"linet",password:"linet123",rol:"admin",tienda:null},
-  {nombre:"Jeremy",username:"jeremy",password:"jere123",rol:"empleado",tienda:null},
-  {nombre:"Alessandro",username:"alessandro",password:"ales1234",rol:"empleado",tienda:null},
-  {nombre:"Mili",username:"mili",password:"mili12",rol:"empleado",tienda:null},
-  {nombre:"Almacén Central",username:"almacen",password:"almacen123",rol:"almacen",tienda:"Almacén Central"},
-  {nombre:"NM 3",username:"nm3",password:"nm3123",rol:"tienda",tienda:"NM 3"},
-  {nombre:"NM A6",username:"nma6",password:"nma6123",rol:"tienda",tienda:"NM A6"},
-  {nombre:"NM D5",username:"nmd5",password:"nmd5123",rol:"tienda",tienda:"NM D5"},
-  {nombre:"PD C",username:"pdc",password:"pdc123",rol:"tienda",tienda:"PD C"},
-  {nombre:"PD S",username:"pds",password:"pds123",rol:"tienda",tienda:"PD S"},
-];
+// Sin usuarios precargados: los usuarios se crean con el SQL de Supabase (no dejamos contraseñas escritas en esta página pública).
+const INIT_USERS=[];
 
 function badge(type){
   const m={pagado:[C.greenDim,C.green],pendiente:[C.redDim,C.red],parcial:[C.amberDim,C.amber],disponible:[C.blueDim,C.blue],vendido:[C.redDim,C.red],entregado:[C.amberDim,C.amber],devuelto:[C.purpleDim,C.purple],anulado:[C.redDim,C.red],registrado:[C.greenDim,C.green],libre:[C.blueDim,C.blue]};
@@ -168,6 +287,101 @@ function ImeiInput({value,onChange,placeholder,style}){
   return <input ref={ref} style={{...IS,...style}} defaultValue={value||""} placeholder={placeholder||"15 dígitos"}
     inputMode="numeric" autoComplete="off" autoCorrect="off" spellCheck="false"
     onChange={e=>{ultimoPropio.current=e.target.value;onChange&&onChange(e.target.value);}}/>;
+}
+
+// Buscador de distribuidor: escribís el nombre y filtra la lista en vez de
+// tener que deslizar entre ~50 opciones de un <select> normal.
+function DistPicker({dist,value,onChange,placeholder}){
+  const [q,setQ]=useState("");
+  const [open,setOpen]=useState(false);
+  const wrapRef=useRef(null);
+  const selected=dist.find(d=>d.id===value);
+  useEffect(()=>{
+    function onDocClick(e){if(wrapRef.current&&!wrapRef.current.contains(e.target))setOpen(false);}
+    document.addEventListener("mousedown",onDocClick);
+    return()=>document.removeEventListener("mousedown",onDocClick);
+  },[]);
+  const filtrados=q.trim()===""?dist:dist.filter(d=>(d.nombre||"").toLowerCase().includes(q.toLowerCase()));
+  return <div ref={wrapRef} style={{position:"relative"}}>
+    <input style={{...IS,appearance:"none",fontSize:16}}
+      value={open?q:(selected?selected.nombre:"")}
+      placeholder={placeholder||"Buscar distribuidor por nombre..."}
+      onFocus={()=>{setOpen(true);setQ("");}}
+      onChange={e=>setQ(e.target.value)}/>
+    {open&&<div style={{position:"absolute",top:"100%",left:0,right:0,zIndex:50,background:C.card,border:"1px solid "+C.border,borderRadius:10,marginTop:4,maxHeight:260,overflowY:"auto",boxShadow:"0 8px 24px rgba(0,0,0,0.5)"}}>
+      {filtrados.length===0&&<div style={{padding:"10px 14px",color:C.muted,fontSize:13}}>Sin resultados</div>}
+      {filtrados.map(r=><div key={r.id} onClick={()=>{onChange(r.id);setOpen(false);setQ("");}}
+        style={{padding:"10px 14px",cursor:"pointer",fontSize:14,color:C.text,borderBottom:"1px solid "+C.border,background:value===r.id?"rgba(56,189,248,0.15)":"transparent"}}>
+        {"🏪 "+r.nombre}
+      </div>)}
+    </div>}
+  </div>;
+}
+
+// Aviso para administradores: revisa cada 25s si hay una venta o entrega
+// nueva y, si la hay, suena un beep y muestra un cartel arriba. Solo
+// funciona mientras esta pestaña esté abierta en el celular/PC — no es una
+// notificación push real (eso necesitaría un servidor aparte).
+function AdminAlertas(){
+  const [aviso,setAviso]=useState(null);
+  const vistoVenta=useRef(null);
+  const vistoEntrega=useRef(null);
+  const primeraCarga=useRef(true);
+  const timeoutRef=useRef(null);
+
+  function beep(){
+    try{
+      const ctx=new (window.AudioContext||window.webkitAudioContext)();
+      const o=ctx.createOscillator();const g=ctx.createGain();
+      o.type="sine";o.frequency.value=880;
+      g.gain.setValueAtTime(0.001,ctx.currentTime);
+      g.gain.exponentialRampToValueAtTime(0.2,ctx.currentTime+0.02);
+      g.gain.exponentialRampToValueAtTime(0.001,ctx.currentTime+0.4);
+      o.connect(g);g.connect(ctx.destination);
+      o.start();o.stop(ctx.currentTime+0.4);
+    }catch(e){}
+  }
+
+  function mostrar(texto){
+    beep();
+    setAviso(texto);
+    if(timeoutRef.current)clearTimeout(timeoutRef.current);
+    timeoutRef.current=setTimeout(()=>setAviso(null),7000);
+  }
+
+  async function check(){
+    try{
+      const [v,e]=await Promise.all([
+        api.get("ventas","?order=created_at.desc&limit=1"),
+        api.get("entregas","?order=created_at.desc&limit=1"),
+      ]);
+      const ultV=v[0]&&v[0].created_at;
+      const ultE=e[0]&&e[0].created_at;
+      if(!primeraCarga.current){
+        if(ultV&&ultV!==vistoVenta.current){
+          mostrar("💰 Nueva venta: "+(v[0].modelo||"")+(v[0].empleado?" — "+v[0].empleado:""));
+        }
+        if(ultE&&ultE!==vistoEntrega.current){
+          mostrar("🚚 Nueva entrega: "+(e[0].marca||"")+" "+(e[0].modelo||"")+(e[0].empleado_nombre?" — "+e[0].empleado_nombre:""));
+        }
+      }
+      vistoVenta.current=ultV;
+      vistoEntrega.current=ultE;
+      primeraCarga.current=false;
+    }catch(e){}
+  }
+
+  useEffect(()=>{
+    check();
+    const id=setInterval(check,25000);
+    return()=>{clearInterval(id);if(timeoutRef.current)clearTimeout(timeoutRef.current);};
+  },[]);
+
+  if(!aviso)return null;
+  return <div onClick={()=>setAviso(null)} style={{position:"fixed",top:16,left:"50%",transform:"translateX(-50%)",zIndex:99999,background:C.green,color:"#0a0f1e",padding:"12px 22px",borderRadius:14,fontWeight:800,fontSize:14,boxShadow:"0 8px 24px rgba(0,0,0,0.5)",cursor:"pointer",maxWidth:"90vw",textAlign:"center"}}>
+    {aviso}
+    <div style={{fontSize:10,fontWeight:600,marginTop:2,opacity:0.7}}>Tocá para cerrar</div>
+  </div>;
 }
 
 function QRScanner({onScan,onClose}){
@@ -316,14 +530,14 @@ function Login({onLogin}){
     if(!u||!p){setErr("Ingresá usuario y contraseña");return;}
     setLoading(true);setErr("");
     try{
-      let users=await api.get("usuarios","?username=eq."+u+"&password=eq."+p);
+      let users=await api.get("usuarios","?username=eq."+encodeURIComponent(u.trim())+"&password=eq."+encodeURIComponent(p));
       if(users.length===0){
         const all=await api.get("usuarios","?limit=1");
-        if(all.length===0){for(const usr of INIT_USERS){try{await api.post("usuarios",usr);}catch(e){}}users=await api.get("usuarios","?username=eq."+u+"&password=eq."+p);}
+        if(all.length===0){for(const usr of INIT_USERS){try{await api.post("usuarios",usr);}catch(e){}}users=await api.get("usuarios","?username=eq."+encodeURIComponent(u.trim())+"&password=eq."+encodeURIComponent(p));}
       }
       if(users.length>0){
         const usr=users[0];
-        if(usr.rol==="admin"||usr.rol==="almacen"||usr.rol==="tienda"){onLogin(usr);}
+        if(usr.rol==="admin"||usr.rol==="almacen"||usr.rol==="tienda"||usr.rol==="encargado"||usr.rol==="consulta"){onLogin(usr);}
         else{setLoggedUser(usr);setStep(2);}
       }else{setErr("Usuario o contraseña incorrectos");}
     }catch(e){setErr("Error de conexión");}
@@ -360,7 +574,7 @@ function Login({onLogin}){
         <div style={{color:C.muted,fontSize:10,marginTop:6}}>{APP_VERSION}</div>
       </div>
       {err&&<div style={{background:C.redDim,border:"1px solid rgba(248,113,113,0.3)",borderRadius:12,padding:"12px 16px",color:C.red,marginBottom:14,textAlign:"center",fontWeight:600}}>{err}</div>}
-      <div style={{marginBottom:14}}><label style={LS}>Usuario</label><input style={{...IS,fontSize:17}} value={u} placeholder="anthony, jeremy..." autoCapitalize="none" onChange={e=>setU(e.target.value)} onKeyDown={e=>e.key==="Enter"&&go()}/></div>
+      <div style={{marginBottom:14}}><label style={LS}>Usuario</label><input style={{...IS,fontSize:17}} value={u} placeholder="tu usuario" autoCapitalize="none" onChange={e=>setU(e.target.value)} onKeyDown={e=>e.key==="Enter"&&go()}/></div>
       <div style={{marginBottom:20,position:"relative"}}><label style={LS}>Contraseña</label><input style={{...IS,fontSize:17}} type={showP?"text":"password"} value={p} placeholder="••••••" onChange={e=>setP(e.target.value)} onKeyDown={e=>e.key==="Enter"&&go()}/><button onClick={()=>setShowP(!showP)} style={{position:"absolute",right:14,top:34,background:"none",border:"none",color:C.muted,cursor:"pointer",fontSize:18}}>{showP?"🙈":"👁️"}</button></div>
       <Btn onClick={go} full disabled={loading} style={{fontSize:17,padding:"17px"}}>{loading?"Ingresando...":"Ingresar →"}</Btn>
     </div>
@@ -368,11 +582,11 @@ function Login({onLogin}){
 }
 
 // ─── INVENTARIO ────────────────────────────────────────────────────────────
-function Papelera({onClose,onRestore}){
+function Papelera({onClose,onRestore,user}){
   const [items,setItems]=useState([]); const [loading,setLoading]=useState(true); const [toast,setToast]=useState(null);
   async function load(){
     setLoading(true);
-    try{setItems(await api.get("inventario","?eliminado=eq.true&order=created_at.desc"));}
+    try{setItems(await api.get("inventario","?eliminado=eq.true&order=created_at.desc"+invSel(user)));}
     catch(e){setToast({t:"error",m:"La papelera todavía no está lista (falta correr el SQL en Supabase)"});}
     setLoading(false);
   }
@@ -385,7 +599,7 @@ function Papelera({onClose,onRestore}){
     }catch(e){setToast({t:"error",m:"Error: "+e.message});}
   }
   return <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.7)",zIndex:998,display:"flex",alignItems:"flex-end"}} onClick={onClose}>
-    <div style={{width:"100%",maxHeight:"85vh",background:C.surface,borderRadius:"24px 24px 0 0",padding:24,overflowY:"auto"}} onClick={e=>e.stopPropagation()}>
+    <div className="sheet" style={{width:"100%",maxHeight:"85vh",background:C.surface,borderRadius:"24px 24px 0 0",padding:24,overflowY:"auto"}} onClick={e=>e.stopPropagation()}>
       <Toast msg={toast} onClose={()=>setToast(null)}/>
       <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:6}}>
         <span style={{color:C.text,fontWeight:800,fontSize:19}}>🗑️ Papelera</span>
@@ -414,8 +628,9 @@ function Inventario({user}){
   const [showQRBusqueda,setShowQRBusqueda]=useState(false);
   const [editItem,setEditItem]=useState(null);
   const [expanded,setExpanded]=useState({});
+  const [otros,setOtros]=useState([]); const [tipoTab,setTipoTab]=useState("todos");
   const toggleGroup=k=>setExpanded(p=>({...p,[k]:!p[k]}));
-  const isAdmin=user.rol==="admin"; const canEdit=user.rol==="admin"||user.rol==="almacen";
+  const isAdmin=user.rol==="admin"; const esConsulta=user.rol==="consulta"; const canManage=isAdmin||user.rol==="encargado"; const canEdit=canManage||user.rol==="almacen";
   const E={imei:"",imei2:"",marca:"",modelo:"",color:"",almacenamiento:"",ram:"",precio:"",precio_mayorista:"",costo:"",ubicacion:user.tienda||"Almacén Central",tipo:"libre",proveedor:"",notas:""};
   const [form,setForm]=useState(E); const ff=k=>v=>setForm(p=>({...p,[k]:v}));
   const [modeloInput,setModeloInput]=useState(""); const [showSug,setShowSug]=useState(false);
@@ -432,7 +647,20 @@ function Inventario({user}){
   // Lista combinada de marcas: predefinidas + cualquier marca nueva ya usada en modelos guardados
   const marcasTodos=(()=>{const set=new Map();MARCAS.forEach(m=>set.set(m.toLowerCase(),m));modelosSug.forEach(m=>{if(m.marca)set.set(m.marca.toLowerCase(),m.marca);});return Array.from(set.values());})();
 
-  async function load(){setLoading(true);try{setItems(await api.get("inventario","?eliminado=eq.false&order=created_at.desc"));}catch(e){try{setItems(await api.get("inventario","?order=created_at.desc"));}catch(e2){setToast({t:"error",m:"Error cargando"});}}setLoading(false);}
+  // Rápido de por vida: la pantalla carga solo el stock DISPONIBLE (que es lo que se usa todo el día).
+  // Lo vendido/entregado se busca en el servidor, y solo cuando lo pides (filtro o búsqueda).
+  async function load(){setLoading(true);try{setItems(await getAll("inventario","?eliminado=eq.false&estado=eq.disponible&order=created_at.desc"+invSel(user)));}catch(e){try{setItems(await getAll("inventario","?estado=eq.disponible&order=created_at.desc"+invSel(user)));}catch(e2){setToast({t:"error",m:"Error cargando"});}}setLoading(false);loadOtros();}
+  async function loadOtros(){
+    const q=search.trim();
+    if(fs==="disponible"||(fs==="todos"&&q.length<4)){setOtros([]);return;}
+    try{
+      let f="?eliminado=eq.false&estado=neq.disponible&order=created_at.desc&limit=200"+invSel(user);
+      if(fs!=="todos")f+="&estado=eq."+fs;
+      if(q){const e=encodeURIComponent(q.replace(/[(),*]/g,""));f+="&or=(imei.ilike.*"+e+"*,imei2.ilike.*"+e+"*,modelo.ilike.*"+e+"*,marca.ilike.*"+e+"*,color.ilike.*"+e+"*)";}
+      setOtros(await api.get("inventario",f));
+    }catch(e){setOtros([]);}
+  }
+  useEffect(()=>{const t=setTimeout(loadOtros,350);return()=>clearTimeout(t);},[fs,search]);
   async function loadSug(){try{setModelosSug(await api.get("modelos_guardados","?order=created_at.desc"));}catch(e){}}
   async function loadColores(){try{setColoresGuardados(await api.get("colores_guardados","?order=created_at.desc"));}catch(e){}}
   async function loadProveedores(){try{setProveedoresGuardados(await api.get("proveedores_guardados","?order=created_at.desc"));}catch(e){}}
@@ -473,7 +701,7 @@ function Inventario({user}){
       return;
     }
     setSaving(true);
-    const obj={imei:imei1,imei2:imei2,marca:form.marca,modelo:form.modelo,color:form.color,almacenamiento:form.almacenamiento,ram:form.ram,precio:+form.precio,precio_mayorista:+(form.precio_mayorista||form.precio||0),costo:+(form.costo||0),ubicacion:form.ubicacion,tipo:form.tipo||"libre",proveedor:form.proveedor||"",estado:"disponible",notas:form.notas,fecha_ingreso:new Date().toISOString()};
+    const obj={imei:imei1,imei2:imei2,marca:form.marca,modelo:form.modelo,color:form.color,almacenamiento:form.almacenamiento,ram:form.ram,precio:+form.precio,precio_mayorista:+(form.precio_mayorista||form.precio||0),costo:+(form.costo||0),ubicacion:form.ubicacion,tipo:form.tipo||"libre",proveedor:form.proveedor||"",estado:"disponible",notas:form.notas,fecha_ingreso:new Date().toISOString(),agregado_por:user.nombre};
     try{
       let provNoGuardado=false;
       try{
@@ -499,23 +727,24 @@ function Inventario({user}){
   async function saveEdit(){
     setSaving(true);
     try{
-      await api.patch("inventario",editItem.id,{marca:form.marca,modelo:form.modelo,color:form.color,almacenamiento:form.almacenamiento,ram:form.ram,precio:+form.precio,precio_mayorista:+(form.precio_mayorista||0),costo:+(form.costo||0),tipo:form.tipo,ubicacion:form.ubicacion,proveedor:form.proveedor||"",imei:form.imei,imei2:form.imei2||"",notas:form.notas});
+      const upd={marca:form.marca,modelo:form.modelo,color:form.color,almacenamiento:form.almacenamiento,ram:form.ram,precio:+form.precio,precio_mayorista:+(form.precio_mayorista||0),costo:+(form.costo||0),tipo:form.tipo,ubicacion:form.ubicacion,proveedor:form.proveedor||"",imei:form.imei,imei2:form.imei2||"",notas:form.notas};if(!isAdmin){delete upd.costo;delete upd.proveedor;}await api.patch("inventario",editItem.id,upd);
       await saveNewColorAndProv();
       setToast({t:"ok",m:"Teléfono actualizado"});setEditItem(null);setForm(E);load();
     }catch(e){setToast({t:"error",m:"Error: "+e.message});}
     setSaving(false);
   }
 
-  const filtered=items.filter(p=>{
+  const pool=fs==="disponible"?items:(fs==="todos"?items.concat(otros):otros);
+  const filtered=pool.filter(p=>{
     const q=search.toLowerCase();
     return(!q||(p.imei||"").includes(q)||(p.imei2||"").includes(q)||(p.marca||"").toLowerCase().includes(q)||(p.modelo||"").toLowerCase().includes(q)||(p.color||"").toLowerCase().includes(q))&&(fs==="todos"||p.estado===fs);
   });
 
   // Igual que en la app: agrupamos por marca+modelo+almacenamiento+RAM+tipo
   // (no solo marca+modelo), y mostramos disponibles/total por cada variante exacta.
-  const bySearch=items.filter(p=>{
+  const bySearch=pool.filter(p=>{
     const q=search.toLowerCase();
-    return!q||(p.imei||"").includes(q)||(p.imei2||"").includes(q)||(p.marca||"").toLowerCase().includes(q)||(p.modelo||"").toLowerCase().includes(q)||(p.color||"").toLowerCase().includes(q);
+    return(!q||(p.imei||"").includes(q)||(p.imei2||"").includes(q)||(p.marca||"").toLowerCase().includes(q)||(p.modelo||"").toLowerCase().includes(q)||(p.color||"").toLowerCase().includes(q))&&(tipoTab==="todos"||(tipoTab==="registrado")===(p.tipo==="registrado"));
   });
   function specKey(p){return (p.marca||"")+"|"+(p.modelo||"")+"|"+(p.almacenamiento||"")+"|"+(p.ram||"")+"|"+(p.tipo||"libre");}
   const grupos={};
@@ -543,11 +772,11 @@ function Inventario({user}){
         {p.almacenamiento&&<span style={{background:C.blueDim,color:C.blue,padding:"2px 8px",borderRadius:6,fontSize:12}}>{p.almacenamiento}</span>}
         {p.ram&&<span style={{background:C.purpleDim,color:C.purple,padding:"2px 8px",borderRadius:6,fontSize:12}}>RAM: {p.ram}</span>}
         {p.ubicacion&&<span style={{background:C.amberDim,color:C.amber,padding:"2px 8px",borderRadius:6,fontSize:12}}>{p.ubicacion}</span>}
-        {p.proveedor&&<span style={{background:"rgba(167,139,250,0.10)",color:C.purple,padding:"2px 8px",borderRadius:6,fontSize:12}}>🏷️ {p.proveedor}</span>}
+        {isAdmin&&p.proveedor&&<span style={{background:"rgba(167,139,250,0.10)",color:C.purple,padding:"2px 8px",borderRadius:6,fontSize:12}}>🏷️ {p.proveedor}</span>}
       </div>
       <div style={{display:"flex",flexWrap:"wrap",gap:8,alignItems:"center",marginBottom:6}}>
         <span style={{color:C.green,fontWeight:900,fontSize:18}}>S/.{(p.precio||0).toLocaleString()}</span>
-        {p.precio_mayorista>0&&<span style={{color:C.purple,fontSize:13,background:C.purpleDim,padding:"2px 8px",borderRadius:6}}>May: S/.{p.precio_mayorista}</span>}
+        {!esConsulta&&p.precio_mayorista>0&&<span style={{color:C.purple,fontSize:13,background:C.purpleDim,padding:"2px 8px",borderRadius:6}}>May: S/.{p.precio_mayorista}</span>}
         {isAdmin&&p.costo>0&&<span style={{color:C.muted,fontSize:13}}>Costo: S/.{p.costo}</span>}
         <span style={badge(p.estado)}>{p.estado}</span>
         <span style={badge(isReg?"registrado":"libre")}>{isReg?"✅ Reg":"📱 Libre"}</span>
@@ -558,9 +787,9 @@ function Inventario({user}){
           {fv&&<span style={{color:C.green,marginLeft:8}}>✓ {fmt(fv)}</span>}
         </div>
         <div style={{display:"flex",gap:8}}>
-          {isAdmin&&p.estado!=="disponible"&&<button onClick={async()=>{if(!confirm("¿Marcar disponible? Úsalo cuando el teléfono quedó atascado (ej. una entrega o venta devuelta que no actualizó el inventario)."))return;try{await api.patch("inventario",p.id,{estado:"disponible",fecha_venta:null});setToast({t:"ok",m:"✅ Marcado como disponible"});load();}catch(e){setToast({t:"error",m:"Error: "+e.message});}}} style={{background:"rgba(74,222,128,0.1)",border:"1px solid rgba(74,222,128,0.3)",borderRadius:8,padding:"5px 12px",color:C.green,cursor:"pointer",fontSize:13}}>🔓 Disponible</button>}
-          {isAdmin&&<button onClick={()=>{setEditItem(p);setForm({imei:p.imei||"",imei2:p.imei2||"",marca:p.marca||"",modelo:p.modelo||"",color:p.color||"",almacenamiento:p.almacenamiento||"",ram:p.ram||"",precio:p.precio||"",precio_mayorista:p.precio_mayorista||"",costo:p.costo||"",ubicacion:p.ubicacion||"Almacén Central",tipo:p.tipo||"libre",proveedor:p.proveedor||"",notas:p.notas||""});setModeloInput(p.modelo||"");setMarcaInput(p.marca||"");setColorInput(p.color||"");setProvInput(p.proveedor||"");setShow(false);}} style={{background:"rgba(56,189,248,0.1)",border:"1px solid rgba(56,189,248,0.3)",borderRadius:8,padding:"5px 12px",color:C.blue,cursor:"pointer",fontSize:13}}>✏️ Editar</button>}
-          {isAdmin&&<button onClick={async()=>{if(!confirm("¿Enviar "+(p.marca||"")+" "+(p.modelo||"")+(p.imei?" (IMEI: "+p.imei+")":"")+" a la papelera?\n\nDejará de aparecer en el inventario. Se puede restaurar después si fue un error."))return;try{await api.patch("inventario",p.id,{eliminado:true});await api.post("auditoria",{usuario:user.nombre,accion:"Envió a papelera",tabla:"inventario",detalle:(p.marca||"")+" "+(p.modelo||"")+" — IMEI: "+(p.imei||"")});setToast({t:"ok",m:"🗑️ Enviado a la papelera (se puede restaurar)"});load();}catch(e){setToast({t:"error",m:"Error: "+e.message});}}} style={{background:"rgba(248,113,113,0.1)",border:"1px solid rgba(248,113,113,0.3)",borderRadius:8,padding:"5px 10px",color:C.red,cursor:"pointer",fontSize:13}}>🗑️</button>}
+          {canManage&&p.estado!=="disponible"&&<button onClick={async()=>{if(!confirm("¿Marcar disponible? Úsalo cuando el teléfono quedó atascado (ej. una entrega o venta devuelta que no actualizó el inventario)."))return;try{await api.patch("inventario",p.id,{estado:"disponible",fecha_venta:null});setToast({t:"ok",m:"✅ Marcado como disponible"});load();}catch(e){setToast({t:"error",m:"Error: "+e.message});}}} style={{background:"rgba(74,222,128,0.1)",border:"1px solid rgba(74,222,128,0.3)",borderRadius:8,padding:"5px 12px",color:C.green,cursor:"pointer",fontSize:13}}>🔓 Disponible</button>}
+          {canManage&&<button onClick={()=>{setEditItem(p);setForm({imei:p.imei||"",imei2:p.imei2||"",marca:p.marca||"",modelo:p.modelo||"",color:p.color||"",almacenamiento:p.almacenamiento||"",ram:p.ram||"",precio:p.precio||"",precio_mayorista:p.precio_mayorista||"",costo:p.costo||"",ubicacion:p.ubicacion||"Almacén Central",tipo:p.tipo||"libre",proveedor:p.proveedor||"",notas:p.notas||""});setModeloInput(p.modelo||"");setMarcaInput(p.marca||"");setColorInput(p.color||"");setProvInput(p.proveedor||"");setShow(false);}} style={{background:"rgba(56,189,248,0.1)",border:"1px solid rgba(56,189,248,0.3)",borderRadius:8,padding:"5px 12px",color:C.blue,cursor:"pointer",fontSize:13}}>✏️ Editar</button>}
+          {canManage&&<button onClick={async()=>{if(!confirm("¿Enviar "+(p.marca||"")+" "+(p.modelo||"")+(p.imei?" (IMEI: "+p.imei+")":"")+" a la papelera?\n\nDejará de aparecer en el inventario. Se puede restaurar después si fue un error."))return;try{await api.patch("inventario",p.id,{eliminado:true});await api.post("auditoria",{usuario:user.nombre,accion:"Envió a papelera",tabla:"inventario",detalle:(p.marca||"")+" "+(p.modelo||"")+" — IMEI: "+(p.imei||"")});setToast({t:"ok",m:"🗑️ Enviado a la papelera (se puede restaurar)"});load();}catch(e){setToast({t:"error",m:"Error: "+e.message});}}} style={{background:"rgba(248,113,113,0.1)",border:"1px solid rgba(248,113,113,0.3)",borderRadius:8,padding:"5px 10px",color:C.red,cursor:"pointer",fontSize:13}}>🗑️</button>}
         </div>
       </div>
     </div>;
@@ -623,7 +852,7 @@ function Inventario({user}){
         <Field label="Precio mayorista (S/.)" value={form.precio_mayorista} onChange={ff("precio_mayorista")} type="number"/>
         {isAdmin&&<Field label="Costo (S/.) 🔒" value={form.costo} onChange={ff("costo")} type="number"/>}
         <Field label="Ubicación" value={form.ubicacion} onChange={ff("ubicacion")} options={TIENDAS}/>
-        <div style={{position:"relative"}}>
+        <div style={{position:"relative",display:isAdmin?"block":"none"}}>
           <label style={LS}>Proveedor</label>
           <input style={IS} value={provInput} placeholder="Ej: Juan Pérez..." onChange={e=>onProvChange(e.target.value)} onFocus={()=>provInput&&setShowProvSug(proveedoresTodos.some(p=>p.toLowerCase().includes(provInput.toLowerCase())))}/>
           {showProvSug&&<div style={{position:"absolute",top:"100%",left:0,right:0,background:"#1e293b",borderRadius:10,border:"1px solid "+C.border,zIndex:100,maxHeight:180,overflowY:"auto"}}>
@@ -655,17 +884,20 @@ function Inventario({user}){
       <h2 style={{fontSize:24,fontWeight:900,color:C.text}}>📦 Inventario</h2>
       <div style={{display:"flex",gap:8}}>
         <button onClick={load} style={{background:C.card,border:"1px solid "+C.border,borderRadius:12,padding:"10px 14px",color:C.muted,cursor:"pointer"}}>🔄</button>
-        {isAdmin&&<button onClick={()=>exportarExcel("inventario",items.map(p=>({IMEI:p.imei||"",IMEI2:p.imei2||"",Marca:p.marca||"",Modelo:p.modelo||"",Color:p.color||"",Almacenamiento:p.almacenamiento||"",RAM:p.ram||"",Precio:p.precio||0,Precio_mayorista:p.precio_mayorista||0,Costo:p.costo||0,Ubicacion:p.ubicacion||"",Tipo:p.tipo||"",Proveedor:p.proveedor||"",Estado:p.estado||"",Fecha_ingreso:p.fecha_ingreso||"",Fecha_venta:p.fecha_venta||""})))} style={{background:C.card,border:"1px solid "+C.border,borderRadius:12,padding:"10px 14px",color:C.muted,cursor:"pointer",fontSize:13}}>📊 Excel</button>}
-        {isAdmin&&<button onClick={()=>setShowPapelera(true)} style={{background:C.card,border:"1px solid "+C.border,borderRadius:12,padding:"10px 14px",color:C.muted,cursor:"pointer",fontSize:13}}>🗑️ Papelera</button>}
+        {isAdmin&&<button onClick={async()=>{let all=[];try{all=await getAll("inventario","?eliminado=eq.false&order=created_at.desc");}catch(e){setToast({t:"error",m:"No se pudo bajar el inventario"});return;}exportarExcel("inventario",all.map(p=>({IMEI:p.imei||"",IMEI2:p.imei2||"",Marca:p.marca||"",Modelo:p.modelo||"",Color:p.color||"",Almacenamiento:p.almacenamiento||"",RAM:p.ram||"",Precio:p.precio||0,Precio_mayorista:p.precio_mayorista||0,Costo:p.costo||0,Ubicacion:p.ubicacion||"",Tipo:p.tipo||"",Proveedor:p.proveedor||"",Estado:p.estado||"",Fecha_ingreso:p.fecha_ingreso||"",Fecha_venta:p.fecha_venta||""})));}} style={{background:C.card,border:"1px solid "+C.border,borderRadius:12,padding:"10px 14px",color:C.muted,cursor:"pointer",fontSize:13}}>📊 Excel</button>}
+        {canManage&&<button onClick={()=>setShowPapelera(true)} style={{background:C.card,border:"1px solid "+C.border,borderRadius:12,padding:"10px 14px",color:C.muted,cursor:"pointer",fontSize:13}}>🗑️ Papelera</button>}
         {canEdit&&<Btn onClick={()=>{setShow(!show);setEditItem(null);setForm(E);setModeloInput("");setMarcaInput("");setColorInput("");setProvInput("");}} small>{show?"✕":"+ Agregar"}</Btn>}
       </div>
     </div>
-    {showPapelera&&<Papelera onClose={()=>setShowPapelera(false)} onRestore={load}/>}
-    <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10,marginBottom:16}}>
-      {[["Total",items.length,C.blue],["Disponible",items.filter(p=>p.estado==="disponible").length,C.green],["Vendido",items.filter(p=>p.estado==="vendido").length,C.red],["Entregado",items.filter(p=>p.estado==="entregado").length,C.amber]].map(([l,v,c])=><div key={l} style={{background:c+"22",border:"1px solid "+c+"44",borderRadius:16,padding:"14px 12px",textAlign:"center"}}><div style={{fontSize:26,fontWeight:900,color:c}}>{v}</div><div style={{color:c,fontSize:13,fontWeight:600}}>{l}</div></div>)}
+    {showPapelera&&<Papelera user={user} onClose={()=>setShowPapelera(false)} onRestore={load}/>}
+    <div className="pc-stats" style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10,marginBottom:16}}>
+      {[["Disponibles",items.length,C.blue],["✅ Registrados",items.filter(p=>p.tipo==="registrado").length,C.green],["📱 Libres",items.filter(p=>p.tipo!=="registrado").length,C.purple],["Modelos",new Set(items.map(p=>specKey(p))).size,C.amber]].map(([l,v,c])=><div key={l} style={{background:c+"22",border:"1px solid "+c+"44",borderRadius:16,padding:"14px 12px",textAlign:"center"}}><div style={{fontSize:26,fontWeight:900,color:c}}>{v}</div><div style={{color:c,fontSize:13,fontWeight:600}}>{l}</div></div>)}
     </div>
     {show&&!editItem&&<FormPanel onSave={add} title="➕ Nuevo Teléfono" btnText="✓ Guardar teléfono"/>}
     {editItem&&<FormPanel onSave={saveEdit} title={"✏️ Editar: "+editItem.marca+" "+editItem.modelo} btnText="✓ Guardar cambios"/>}
+    <div style={{display:"flex",gap:8,marginBottom:12}}>
+      {[["todos","Todos",items.length],["registrado","✅ Registrados",items.filter(p=>p.tipo==="registrado").length],["libre","📱 Libres",items.filter(p=>p.tipo!=="registrado").length]].map(([k,l,n])=><button key={k} onClick={()=>setTipoTab(k)} style={{flex:1,padding:"13px 10px",borderRadius:12,border:"2px solid "+(tipoTab===k?C.blue:C.border),background:tipoTab===k?"rgba(56,189,248,0.15)":"rgba(255,255,255,0.04)",color:tipoTab===k?C.blue:C.muted,cursor:"pointer",fontSize:15,fontWeight:800}}>{l} <span style={{opacity:0.8}}>({n})</span></button>)}
+    </div>
     <div style={{display:"flex",gap:8,marginBottom:12}}>
       <input style={{...IS,flex:1}} placeholder="🔍 Buscar IMEI, marca o modelo..." value={search} onChange={e=>setSearch(e.target.value)}/>
       <button onClick={()=>setShowQRBusqueda(true)} style={{background:C.blueDim,border:"2px solid "+C.blue,borderRadius:12,padding:"0 16px",cursor:"pointer",fontSize:18,color:C.blue}}>⬛</button>
@@ -697,7 +929,7 @@ function Inventario({user}){
               <span style={{fontSize:12,color:C.muted,transition:"transform 0.15s",display:"inline-block",transform:isOpen?"rotate(90deg)":"rotate(0deg)"}}>▶</span>
             </div>
           </div>
-          {isOpen&&itemsFs.map(p=><PhoneCard key={p.id} p={p}/>)}
+          {isOpen&&<div className="pc-cards">{itemsFs.map(p=><PhoneCard key={p.id} p={p}/>)}</div>}
         </div>;
       })}
     </div>}
@@ -713,6 +945,7 @@ function Entregas({user}){
   const [verTodas,setVerTodas]=useState(false);
   const isAdmin=user.rol==="admin";
   const [cambiarDistFor,setCambiarDistFor]=useState(null);
+  const [papel,setPapel]=useState(ticketAncho());
   const [nuevoDistSel,setNuevoDistSel]=useState("");
   async function guardarNuevoDist(){
     if(!cambiarDistFor||!nuevoDistSel||nuevoDistSel===cambiarDistFor.revendedor_id){setCambiarDistFor(null);return;}
@@ -726,7 +959,7 @@ function Entregas({user}){
   }
   const E={inv_id:"",dist_id:"",marca:"",modelo:"",imei:"",almacenamiento:"",precio:"",pagado:"0",metodo:"transferencia",notas:""};
   const [form,setForm]=useState(E); const ff=k=>v=>setForm(p=>({...p,[k]:v}));
-  async function load(){setLoading(true);try{const [d,r,i]=await Promise.all([api.get("entregas","?order=created_at.desc"),api.get("revendedores","?order=nombre.asc"),api.get("inventario","?estado=eq.disponible&order=marca.asc")]);setList(d);setDist(r);setInv(i);}catch(e){setToast({t:"error",m:"Error"});}setLoading(false);}
+  async function load(){setLoading(true);try{const [d,r,i]=await Promise.all([getAll("entregas","?or=(fecha_entrega.gte."+haceDias(60)+",estado_pago.neq.pagado)&order=created_at.desc"),api.get("revendedores","?order=nombre.asc"),getAll("inventario","?estado=eq.disponible&eliminado=eq.false&order=marca.asc"+invSel(user))]);setList(d);setDist(r);setInv(i);}catch(e){setToast({t:"error",m:"Error"});}setLoading(false);}
   useEffect(()=>{load();},[]);
 
   function handleQR(imeiOrArr){
@@ -742,6 +975,7 @@ function Entregas({user}){
     if(!form.modelo.trim()){setToast({t:"error",m:"⚠️ El Modelo es obligatorio"});return;}
     if(!form.imei.trim()){setToast({t:"error",m:"⚠️ El IMEI es obligatorio"});return;}
     const precio=+form.precio;if(precio<=0){setToast({t:"error",m:"⚠️ Ingresá un precio válido"});return;}
+    const pw=abrirVentanaImpresion();
     setSaving(true);
     try{
       // Revisión en vivo #1: si el teléfono ya no está disponible (otro trabajador
@@ -750,6 +984,7 @@ function Entregas({user}){
         const chk=await api.get("inventario","?id=eq."+form.inv_id+"&select=estado");
         if(chk&&chk[0]&&chk[0].estado!=="disponible"){
           setToast({t:"error",m:"⚠️ Este teléfono ya no está disponible (estado: "+chk[0].estado+") — probablemente otro trabajador ya lo procesó."});
+          try{pw&&pw.close();}catch(e9){}
           setSaving(false);return;
         }
       }
@@ -762,6 +997,7 @@ function Entregas({user}){
         if(chkEnt&&chkEnt.length>0){
           const e=chkEnt[0];
           setToast({t:"error",m:"⚠️ Este IMEI ya tiene una entrega activa registrada (a "+(e.revendedor_nombre||"?")+", por "+(e.empleado_nombre||"?")+"). Revisá antes de subir de nuevo."});
+          try{pw&&pw.close();}catch(e9){}
           setSaving(false);return;
         }
       }
@@ -771,14 +1007,17 @@ function Entregas({user}){
       const now=peruNow();
       const hora=now.getUTCHours().toString().padStart(2,"0")+":"+now.getUTCMinutes().toString().padStart(2,"0");
       const obj={inventario_id:form.inv_id||null,revendedor_id:form.dist_id,revendedor_nombre:r.nombre||"",revendedor_telefono:r.telefono||"",empleado_nombre:user.nombre,marca:form.marca,modelo:form.modelo,imei:form.imei,almacenamiento:form.almacenamiento,precio,pagado:paid,estado_pago:ps,metodo_pago:form.metodo,fecha_entrega:fechaHoyPeru(),hora_entrega:hora,notas:form.notas};
-      await api.post("entregas",obj);
+      const creada=(await api.post("entregas",obj))[0];
       if(form.inv_id)await api.patch("inventario",form.inv_id,{estado:"entregado"});
+      if(paid>0&&creada)await registrarPagoEntrega({...creada,revendedor_nombre:r.nombre||"",marca:form.marca,modelo:form.modelo},paid,form.metodo,user);
       setToast({t:"ok",m:"Entrega registrada"});setForm(E);setShow(false);load();
-    }catch(e){setToast({t:"error",m:"Error: "+e.message});}
+      if(creada){const nTick=await numeroTicket(creada);escribirEnVentana(pw,ticketEntregaHTML(creada,nTick,false));}
+      else{try{pw&&pw.close();}catch(e9){}}
+    }catch(e){try{pw&&pw.close();}catch(e9){}setToast({t:"error",m:"Error: "+e.message});}
     setSaving(false);
   }
 
-  async function markPaid(id,precio){const d=list.find(x=>x.id===id);if(!d)return;await api.patch("entregas",id,{pagado:precio,estado_pago:"pagado"});load();}
+  async function markPaid(id,precio){const d=list.find(x=>x.id===id);if(!d)return;const falt=precio-(d.pagado||0);await api.patch("entregas",id,{pagado:precio,estado_pago:"pagado"});if(falt>0)await registrarPagoEntrega(d,falt,"efectivo",user);load();}
   async function devolver(id,invId){
     if(!confirm("¿Devolver al inventario?"))return;
     const d=list.find(x=>x.id===id);
@@ -802,22 +1041,18 @@ function Entregas({user}){
   }
   async function openWA(phone,msg){const clean=phone.replace(/[^0-9]/g,"");let num=clean;if(!num.startsWith("51"))num="51"+num;const uri="whatsapp://send?phone="+num+"&text="+encodeURIComponent(msg);window.open("https://wa.me/"+num+"?text="+encodeURIComponent(msg));}
 
-  function ticketEntrega(d){
-    imprimirTicket("Ticket de entrega",[
-      ["Distribuidor",d.revendedor_nombre],
-      ["Teléfono dist.",d.revendedor_telefono],
-      ["Fecha",d.fecha_entrega],
-      ["Hora",d.hora_entrega],
-      ["Empleado",d.empleado_nombre],
-      ["Modelo",(d.marca||"")+" "+(d.modelo||"")],
-      ["IMEI",d.imei],
-      ["Almacenamiento",d.almacenamiento],
-      ["Precio",(d.precio||0)?"S/."+d.precio.toLocaleString():""],
-      ["Abonado",(d.pagado||0)?"S/."+d.pagado.toLocaleString():"S/.0"],
-      ["Saldo",((d.precio||0)-(d.pagado||0))>0?"S/."+((d.precio||0)-(d.pagado||0)).toLocaleString():"—"],
-      ["Estado",d.estado_pago],
-      ["Notas",d.notas],
-    ],"Conservar hasta confirmar el pago");
+  async function ticketEntrega(d){
+    const w=abrirVentanaImpresion();
+    const n=await numeroTicket(d);
+    escribirEnVentana(w,ticketEntregaHTML(d,n,true));
+  }
+  function cierreEntregasImprimir(){
+    const dia=verTodas?fechaHoyPeru():fechaFiltro;
+    const delDia=list.filter(d=>(d.fecha_entrega||"").substring(0,10)===dia).sort((a,b)=>String(a.created_at).localeCompare(String(b.created_at)));
+    if(delDia.length===0){setToast({t:"error",m:"No hay entregas en esa fecha"});return;}
+    const w=abrirVentanaImpresion();
+    const rows=delDia.map((d,i)=>({n:i+1,hora:d.hora_entrega,dist:d.revendedor_nombre,modelo:((d.marca||"")+" "+(d.modelo||"")).trim(),imei:d.imei,precio:d.precio,pagado:d.pagado,estado:d.estado_pago}));
+    escribirEnVentana(w,cierreEntregasHTML(dia,rows,user.nombre));
   }
 
   function enFecha(d){
@@ -838,6 +1073,8 @@ function Entregas({user}){
       </div>
       <div style={{display:"flex",gap:8}}>
         <button onClick={()=>setShowQR(true)} style={{background:C.blueDim,border:"2px solid "+C.blue,borderRadius:12,padding:"10px 14px",cursor:"pointer",fontSize:18,color:C.blue}}>⬛</button>
+        <select value={papel} onChange={e=>{setTicketAncho(e.target.value);setPapel(+e.target.value);}} title="Ancho del papel de la impresora" style={{background:C.card,border:"1px solid "+C.border,borderRadius:12,padding:"0 10px",color:C.muted,fontSize:13}}><option value={80}>🖨️ 80 mm</option><option value={58}>🖨️ 58 mm</option></select>
+        <button onClick={cierreEntregasImprimir} title="Imprime la lista de entregas del día con su número, para contar las copias físicas" style={{background:C.card,border:"1px solid "+C.border,borderRadius:12,padding:"10px 14px",color:C.muted,cursor:"pointer",fontSize:13,fontWeight:700}}>🧾 Cierre</button>
         <Btn onClick={()=>{setShow(!show);setForm(E);}} small>{show?"✕":"+ Nueva"}</Btn>
       </div>
     </div>
@@ -845,10 +1082,7 @@ function Entregas({user}){
       <div style={{color:C.blue,fontWeight:800,fontSize:17,marginBottom:14}}>📦 Nueva Entrega</div>
       <div style={{marginBottom:12}}>
         <label style={LS}>Distribuidor ★</label>
-        <select style={{...IS,appearance:"none",fontSize:17}} value={form.dist_id} onChange={e=>ff("dist_id")(e.target.value)}>
-          <option value="">Seleccionar distribuidor...</option>
-          {dist.map((r,i)=><option key={r.id} value={r.id}>{(i+1)+". 🏪 "+r.nombre}</option>)}
-        </select>
+        <DistPicker dist={dist} value={form.dist_id} onChange={ff("dist_id")}/>
       </div>
       <div style={{marginBottom:12}}>
         <label style={LS}>Del inventario (opcional)</label>
@@ -863,7 +1097,7 @@ function Entregas({user}){
         <Field label="Precio (S/.) ★" value={form.precio} onChange={ff("precio")} type="number"/>
         <Field label="Abono (S/.)" value={form.pagado} onChange={ff("pagado")} type="number"/>
       </div>
-      <Field label="Forma de pago" value={form.metodo} onChange={ff("metodo")} options={[{v:"transferencia",l:"Transferencia"},{v:"efectivo",l:"Efectivo"},{v:"tarjeta",l:"Tarjeta"}]}/>
+      <Field label="Forma de pago" value={form.metodo} onChange={ff("metodo")} options={[{v:"transferencia",l:"Transferencia"},{v:"efectivo",l:"Efectivo"},{v:"yape",l:"Yape"},{v:"tarjeta",l:"Tarjeta"}]}/>
       <div style={{marginTop:12}}><Field label="Notas" value={form.notas} onChange={ff("notas")} placeholder="Notas..."/></div>
       <div style={{display:"flex",gap:10,marginTop:14}}>
         <Btn onClick={submit} full disabled={saving}>{saving?"⏳ Guardando...":"✓ Registrar entrega"}</Btn>
@@ -917,10 +1151,8 @@ function Entregas({user}){
       <div style={{width:"100%",maxWidth:400,background:C.surface,borderRadius:16,padding:24}} onClick={e=>e.stopPropagation()}>
         <div style={{color:C.text,fontWeight:800,fontSize:17,marginBottom:14}}>Corregir distribuidor</div>
         <div style={{color:C.muted,fontSize:13,marginBottom:12}}>{cambiarDistFor.marca} {cambiarDistFor.modelo} — actualmente: {cambiarDistFor.revendedor_nombre}</div>
-        <select style={{...IS,appearance:"none",fontSize:16,marginBottom:16}} value={nuevoDistSel} onChange={e=>setNuevoDistSel(e.target.value)}>
-          <option value="">Seleccionar distribuidor...</option>
-          {dist.map((r,i)=><option key={r.id} value={r.id}>{(i+1)+". 🏪 "+r.nombre}</option>)}
-        </select>
+        <DistPicker dist={dist} value={nuevoDistSel} onChange={setNuevoDistSel}/>
+        <div style={{height:16}}/>
         <div style={{display:"flex",gap:10}}>
           <Btn onClick={guardarNuevoDist} full variant="success">✓ Guardar</Btn>
           <Btn onClick={()=>setCambiarDistFor(null)} variant="ghost">✕</Btn>
@@ -936,7 +1168,10 @@ function Ventas({user}){
   const [loading,setLoading]=useState(true); const [show,setShow]=useState(false); const [saving,setSaving]=useState(false);
   const [toast,setToast]=useState(null); const [showQR,setShowQR]=useState(false); const [detail,setDetail]=useState(null);
   const isAdmin=user.rol==="admin";
-  const E={inv_id:"",imei:"",modelo:"",tienda:user.tienda||"NM 3",cliente:"",precio:"",efectivo:"",yape:"",transferencia:"",tarjeta:"",notas:"",accesorios:{}};
+  const esConsulta=user.rol==="consulta"; const canBackdate=user.rol==="admin"||user.rol==="encargado"; const canWrite=!esConsulta;
+  const tiendaDef=TIENDAS_EMP.includes(user.tienda)?user.tienda:"NM 3";
+  const [vendedores,setVendedores]=useState([]);
+  const E={inv_id:"",imei:"",modelo:"",tienda:tiendaDef,vendedor:"_",fecha:fechaHoyPeru(),hora:"",cliente:"",precio:"",efectivo:"",yape:"",transferencia:"",tarjeta:"",notas:"",accesorios:{}};
   const [form,setForm]=useState(E); const ff=k=>v=>setForm(p=>({...p,[k]:v}));
   const [accPrecios,setAccPrecios]=useState({});
   const [fechaFiltro,setFechaFiltro]=useState(fechaHoyPeru());
@@ -948,11 +1183,20 @@ function Ventas({user}){
   async function load(){
     setLoading(true);
     try{
+      const desde=haceDias(90);
+      const filtroT=esConsulta?"&tienda=eq."+encodeURIComponent(user.tienda||""):"";
       let s;
-      if(isAdmin){s=await api.get("ventas","?order=created_at.desc");}
-      else{const todas=await api.get("ventas","?order=created_at.desc");const nom=(user.nombre||"").toLowerCase();s=todas.filter(v=>(v.empleado||"").toLowerCase()===nom||(v.empleado||"").toLowerCase().includes(nom));}
-      const i=await api.get("inventario","?estado=eq.disponible&order=marca.asc");
+      if(isAdmin||user.rol==="encargado"||esConsulta){
+        const a1=await getAll("ventas","?fecha=gte."+desde+filtroT+"&order=created_at.desc");
+        const b1=await getAll("ventas","?estado_pago=in.(pendiente,parcial)&fecha=lt."+desde+filtroT+"&order=created_at.desc");
+        s=a1.concat(b1);
+      }else{
+        const todas=await getAll("ventas","?fecha=gte."+desde+"&order=created_at.desc");
+        const nom=(user.nombre||"").toLowerCase();s=todas.filter(v=>(v.empleado||"").toLowerCase()===nom||(v.empleado||"").toLowerCase().includes(nom));
+      }
+      const i=canWrite?await getAll("inventario","?estado=eq.disponible&eliminado=eq.false&order=marca.asc"+invSel(user)):[];
       setSales(s);setInv(i);
+      if(canWrite&&vendedores.length===0){try{setVendedores(await api.get("usuarios","?select=nombre,tienda,rol&order=nombre.asc"));}catch(e){}}
     }catch(e){setToast({t:"error",m:"Error"});}
     setLoading(false);
   }
@@ -982,8 +1226,17 @@ function Ventas({user}){
       const metodo=[ef>0?"Efectivo":"",yp>0?"Yape":"",tr>0?"Transferencia":"",tj>0?"Tarjeta":""].filter(Boolean).join(" + ")||"Efectivo";
       const accList=Object.keys(form.accesorios).filter(k=>form.accesorios[k]).map(k=>{const p=accPrecios[k]||0;return k+(p>0?" (S/."+p+")":"");}).join(", ");
       const notasFinal=[form.notas,accList?"Accesorios: "+accList:""].filter(Boolean).join(" | ");
-      await api.post("ventas",{inventario_id:form.inv_id||null,imei:form.imei,modelo:form.modelo,tienda:form.tienda,cliente:form.cliente,precio_venta:totalConAcc,pagado:paid,estado_pago:ps,metodo_pago:metodo,pago_efectivo:ef,pago_yape:yp,pago_transferencia:tr,pago_tarjeta:tj,fecha:fechaHoyPeru(),notas:notasFinal,empleado:user.nombre});
-      if(form.inv_id)await api.patch("inventario",form.inv_id,{estado:"vendido",fecha_venta:new Date().toISOString()});
+      const diaV=(canBackdate&&form.fecha)?form.fecha:fechaHoyPeru();
+      const horaV=(canBackdate&&form.hora)?form.hora:horaNowPeru();
+      const vend=(canBackdate&&form.vendedor&&form.vendedor!=="_")?form.vendedor:user.nombre;
+      const baseV={inventario_id:form.inv_id||null,imei:form.imei,modelo:form.modelo,tienda:form.tienda,cliente:form.cliente,precio_venta:totalConAcc,pagado:paid,estado_pago:ps,metodo_pago:metodo,pago_efectivo:ef,pago_yape:yp,pago_transferencia:tr,pago_tarjeta:tj,fecha:diaV,notas:notasFinal,empleado:vend};
+      try{await api.post("ventas",{...baseV,hora_venta:horaV,registrado_por:user.nombre});}
+      catch(e1){await api.post("ventas",baseV);}
+      if(form.inv_id){
+        const fvIso=new Date(diaV+"T"+horaV+":00-05:00").toISOString();
+        try{await api.patch("inventario",form.inv_id,{estado:"vendido",fecha_venta:fvIso,vendido_por:vend,tienda_venta:form.tienda});}
+        catch(e2){await api.patch("inventario",form.inv_id,{estado:"vendido",fecha_venta:fvIso});}
+      }
       setToast({t:"ok",m:"Venta registrada"});setForm(E);setAccPrecios({});setShow(false);load();
     }catch(e){setToast({t:"error",m:"Error: "+e.message});}
     setSaving(false);
@@ -1041,12 +1294,12 @@ function Ventas({user}){
     <Toast msg={toast} onClose={()=>setToast(null)}/>
     {showQR&&<QRScanner onScan={handleQR} onClose={()=>setShowQR(false)}/>}
     {detail&&<div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.8)",zIndex:999,display:"flex",alignItems:"flex-end"}} onClick={()=>setDetail(null)}>
-      <div style={{width:"100%",background:C.surface,borderRadius:"24px 24px 0 0",padding:24,maxHeight:"90vh",overflowY:"auto"}} onClick={e=>e.stopPropagation()}>
+      <div className="sheet" style={{width:"100%",background:C.surface,borderRadius:"24px 24px 0 0",padding:24,maxHeight:"90vh",overflowY:"auto"}} onClick={e=>e.stopPropagation()}>
         <div style={{display:"flex",justifyContent:"space-between",marginBottom:14}}>
           <span style={{color:C.text,fontWeight:800,fontSize:18}}>{detail.modelo}</span>
           <button onClick={()=>setDetail(null)} style={{background:"none",border:"none",color:C.muted,cursor:"pointer",fontSize:20}}>✕</button>
         </div>
-        {[["👤 Cliente",detail.cliente||"Sin cliente"],["🏪 Tienda",detail.tienda||""],["👤 Vendedor",detail.empleado||""],["📅 Fecha",(detail.fecha||"")+(fmtHora(detail.created_at)?"  🕐 "+fmtHora(detail.created_at):"")],["📱 IMEI",detail.imei||"—"]].map(([l,v])=><div key={l} style={{display:"flex",justifyContent:"space-between",padding:"8px 0",borderBottom:"1px solid "+C.border}}><span style={{color:C.muted,fontSize:14}}>{l}</span><span style={{color:C.text,fontWeight:600,fontSize:14}}>{v}</span></div>)}
+        {[["👤 Cliente",detail.cliente||"Sin cliente"],["🏪 Tienda",detail.tienda||""],["👤 Vendedor",detail.empleado||""],["📅 Fecha",(detail.fecha||"")+(horaDe(detail)?"  🕐 "+horaDe(detail):"")],["📱 IMEI",detail.imei||"—"]].map(([l,v])=><div key={l} style={{display:"flex",justifyContent:"space-between",padding:"8px 0",borderBottom:"1px solid "+C.border}}><span style={{color:C.muted,fontSize:14}}>{l}</span><span style={{color:C.text,fontWeight:600,fontSize:14}}>{v}</span></div>)}
         <div style={{height:8}}/>
         {[["💰 Total","S/."+(detail.precio_venta||0),C.blue],["✅ Cobrado","S/."+(detail.pagado||0),C.green],detail.precio_venta>detail.pagado&&["⏳ Pendiente","S/."+((detail.precio_venta||0)-(detail.pagado||0)),C.red]].filter(Boolean).map(([l,v,c])=><div key={l} style={{display:"flex",justifyContent:"space-between",padding:"8px 0",borderBottom:"1px solid "+C.border}}><span style={{color:C.muted,fontSize:14}}>{l}</span><span style={{color:c,fontWeight:700,fontSize:15}}>{v}</span></div>)}
         {(detail.pago_efectivo>0||detail.pago_yape>0||detail.pago_transferencia>0||detail.pago_tarjeta>0)&&<div style={{marginTop:8}}>
@@ -1056,9 +1309,9 @@ function Ventas({user}){
           {detail.pago_tarjeta>0&&<div style={{display:"flex",justifyContent:"space-between",padding:"6px 0"}}><span style={{color:C.muted,fontSize:13}}>💳 Tarjeta</span><span style={{color:C.amber,fontWeight:600}}>S/.{detail.pago_tarjeta}</span></div>}
         </div>}
         {detail.notas&&<div style={{marginTop:8,padding:"10px 14px",background:C.amberDim,borderRadius:10,color:C.amber,fontSize:13}}>📝 {detail.notas}</div>}
-        <div style={{marginTop:16}}>
+        {canWrite&&<div style={{marginTop:16}}>
           <Btn onClick={()=>startEditSale(detail)} small full>✏️ Editar venta</Btn>
-        </div>
+        </div>}
         {isAdmin&&<div style={{marginTop:16}}>
           <div style={{color:C.muted,fontSize:11,fontWeight:700,letterSpacing:1,marginBottom:10}}>CORRECCIONES — SOLO ADMIN</div>
           <div style={{display:"flex",gap:10}}>
@@ -1069,7 +1322,7 @@ function Ventas({user}){
       </div>
     </div>}
     {editSale&&<div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.8)",zIndex:999,display:"flex",alignItems:"flex-end"}} onClick={()=>setEditSale(null)}>
-      <div style={{width:"100%",background:C.surface,borderRadius:"24px 24px 0 0",padding:24,maxHeight:"90vh",overflowY:"auto"}} onClick={e=>e.stopPropagation()}>
+      <div className="sheet" style={{width:"100%",background:C.surface,borderRadius:"24px 24px 0 0",padding:24,maxHeight:"90vh",overflowY:"auto"}} onClick={e=>e.stopPropagation()}>
         <div style={{display:"flex",justifyContent:"space-between",marginBottom:14}}>
           <span style={{color:C.text,fontWeight:800,fontSize:18}}>✏️ Editar: {editSale.modelo}</span>
           <button onClick={()=>setEditSale(null)} style={{background:"none",border:"none",color:C.muted,cursor:"pointer",fontSize:20}}>✕</button>
@@ -1110,8 +1363,8 @@ function Ventas({user}){
         </div>
       </div>
       <div style={{display:"flex",gap:8}}>
-        <button onClick={()=>setShowQR(true)} style={{background:C.blueDim,border:"2px solid "+C.blue,borderRadius:12,padding:"10px 14px",cursor:"pointer",fontSize:18,color:C.blue}}>⬛</button>
-        <Btn onClick={()=>{setShow(!show);setForm(E);setAccPrecios({});}} small>{show?"✕":"+ Nueva"}</Btn>
+        {canWrite&&<><button onClick={()=>setShowQR(true)} style={{background:C.blueDim,border:"2px solid "+C.blue,borderRadius:12,padding:"10px 14px",cursor:"pointer",fontSize:18,color:C.blue}}>⬛</button>
+        <Btn onClick={()=>{setShow(!show);setForm(E);setAccPrecios({});}} small>{show?"✕":"+ Nueva"}</Btn></>}
       </div>
     </div>
     <div style={{...KS,marginBottom:16,display:"flex",alignItems:"center",gap:12,flexWrap:"wrap"}}>
@@ -1136,6 +1389,9 @@ function Ventas({user}){
       </div>
       <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12,marginBottom:12}}>
         <Field label="Tienda" value={form.tienda} onChange={ff("tienda")} options={TIENDAS_EMP}/>
+        {canBackdate&&<Field label="Vendedor (quien vendió)" value={form.vendedor} onChange={ff("vendedor")} options={[{v:"_",l:"— Sin indicar —"},...vendedores.filter(u=>u.rol!=="admin"&&u.rol!=="encargado"&&(!u.tienda||u.tienda===form.tienda)).map(u=>({v:u.nombre,l:u.nombre}))]}/>}
+        {canBackdate&&<div><label style={LS}>Fecha de la venta</label><input style={IS} type="date" value={form.fecha} max={fechaHoyPeru()} onChange={e=>ff("fecha")(e.target.value)}/></div>}
+        {canBackdate&&<div><label style={LS}>Hora (vacío = ahora)</label><input style={IS} type="time" value={form.hora} onChange={e=>ff("hora")(e.target.value)}/></div>}
         <Field label="Modelo ★" value={form.modelo} onChange={ff("modelo")} placeholder="iPhone 17 Pro"/>
         <div><label style={LS}>IMEI</label><ImeiInput value={form.imei} onChange={ff("imei")}/></div>
         <Field label="Cliente" value={form.cliente} onChange={ff("cliente")} placeholder="Nombre"/>
@@ -1189,7 +1445,7 @@ function Ventas({user}){
     </div>}
     <div style={{marginBottom:12,display:"flex",gap:8}}>
       <button onClick={load} style={{background:C.card,border:"1px solid "+C.border,borderRadius:10,padding:"8px 14px",color:C.muted,cursor:"pointer",fontSize:13}}>🔄 Actualizar</button>
-      {isAdmin&&<button onClick={()=>exportarExcel("ventas",activas.map(s=>({Fecha:s.fecha||"",Tienda:s.tienda||"",Cliente:s.cliente||"",Modelo:s.modelo||"",IMEI:s.imei||"",Precio_venta:s.precio_venta||0,Pagado:s.pagado||0,Saldo:(s.precio_venta||0)-(s.pagado||0),Metodo_pago:s.metodo_pago||"",Estado:s.estado_pago||"",Vendedor:s.empleado||"",Notas:s.notas||""})))} style={{background:C.card,border:"1px solid "+C.border,borderRadius:10,padding:"8px 14px",color:C.muted,cursor:"pointer",fontSize:13}}>📊 Excel</button>}
+      {isAdmin&&<button onClick={()=>exportarExcel("ventas",activas.map(s=>({Fecha:s.fecha||"",Tienda:s.tienda||"",Cliente:s.cliente||"",Modelo:s.modelo||"",IMEI:s.imei||"",Precio_venta:s.precio_venta||0,Pagado:s.pagado||0,Saldo:(s.precio_venta||0)-(s.pagado||0),Metodo_pago:s.metodo_pago||"",Estado:s.estado_pago||"",Vendedor:s.empleado||"",Registrado_por:s.registrado_por||"",Hora:horaDe(s),Notas:s.notas||""})))} style={{background:C.card,border:"1px solid "+C.border,borderRadius:10,padding:"8px 14px",color:C.muted,cursor:"pointer",fontSize:13}}>📊 Excel</button>}
     </div>
     {loading?<Spin/>:(activas.length===0&&anuladas.length===0)?<div style={{textAlign:"center",color:C.muted,padding:40}}>{verTodas?"Sin ventas":"Sin ventas este día"}</div>:Object.keys(grupos).sort().map(tienda=>{
       const vs=grupos[tienda];
@@ -1211,7 +1467,7 @@ function Ventas({user}){
               <span style={{fontWeight:700,fontSize:16}}>{s.modelo}</span>
               <div style={{display:"flex",gap:6,alignItems:"center"}}><span style={badge(estado)}>{estado}</span><span style={{color:C.muted,fontSize:16}}>›</span></div>
             </div>
-            <div style={{color:C.muted,fontSize:13,marginBottom:8}}>{s.fecha}{fmtHora(s.created_at)&&" · "+fmtHora(s.created_at)} · {s.cliente||"Sin cliente"} · {s.empleado}</div>
+            <div style={{color:C.muted,fontSize:13,marginBottom:8}}>{s.fecha}{horaDe(s)&&" · "+horaDe(s)} · {s.cliente||"Sin cliente"} · {s.empleado}</div>
             {s.imei&&<div style={{color:C.blue,fontFamily:"monospace",fontSize:12,marginBottom:8}}>IMEI: {s.imei}</div>}
             {(s.notas||"").includes("Accesorios:")&&<div style={{color:C.amber,fontSize:12,marginBottom:8}}>{s.notas.split("Accesorios:")[1].trim()}</div>}
             <div style={{display:"flex",justifyContent:"space-between"}}>
@@ -1238,7 +1494,7 @@ function AnuladasSection({anuladas}){
         <span style={{fontWeight:700}}>{s.modelo}</span>
         <span style={{color:C.muted,fontSize:12}}>ANULADO</span>
       </div>
-      <div style={{color:C.muted,fontSize:13}}>{s.fecha}{fmtHora(s.created_at)&&" · "+fmtHora(s.created_at)} · {s.cliente||"Sin cliente"} · {s.empleado} · S/.{(s.precio_venta||0).toLocaleString()}</div>
+      <div style={{color:C.muted,fontSize:13}}>{s.fecha}{horaDe(s)&&" · "+horaDe(s)} · {s.cliente||"Sin cliente"} · {s.empleado} · S/.{(s.precio_venta||0).toLocaleString()}</div>
     </div>)}
   </div>;
 }
@@ -1247,17 +1503,17 @@ function AnuladasSection({anuladas}){
 function Deudores({user}){
   const [entregas,setEntregas]=useState([]); const [dist,setDist]=useState([]);
   const [loading,setLoading]=useState(true); const [toast,setToast]=useState(null);
-  const [search,setSearch]=useState(""); const [expandido,setExpandido]=useState({}); const [abonos,setAbonos]=useState({});
+  const [search,setSearch]=useState(""); const [expandido,setExpandido]=useState({}); const [abonos,setAbonos]=useState({}); const [metodoAb,setMetodoAb]=useState("efectivo");
   const today=fechaHoyPeru();
   async function load(){setLoading(true);try{const [e,d]=await Promise.all([api.get("entregas","?estado_pago=neq.pagado&estado_pago=neq.devuelto&order=fecha_entrega.asc"),api.get("revendedores","?order=nombre.asc")]);setEntregas(e);setDist(d);}catch(e){setToast({t:"error",m:"Error"});}setLoading(false);}
   useEffect(()=>{load();},[]);
   async function abonar(distId,monto){
     const pend=[...entregas.filter(e=>e.revendedor_id===distId)].sort((a,b)=>a.fecha_entrega.localeCompare(b.fecha_entrega));
     let rest=+monto;
-    for(const e of pend){if(rest<=0)break;const f=e.precio-e.pagado;const ab=Math.min(f,rest);const nv=e.pagado+ab;rest-=ab;await api.patch("entregas",e.id,{pagado:nv,estado_pago:nv>=e.precio?"pagado":"parcial"});}
+    for(const e of pend){if(rest<=0)break;const f=e.precio-e.pagado;const ab=Math.min(f,rest);const nv=e.pagado+ab;rest-=ab;await api.patch("entregas",e.id,{pagado:nv,estado_pago:nv>=e.precio?"pagado":"parcial"});await registrarPagoEntrega(e,ab,metodoAb,user);}
     setToast({t:"ok",m:"Pago registrado"});load();
   }
-  async function pagarTodo(distId,pend){for(const e of pend)await api.patch("entregas",e.id,{pagado:e.precio,estado_pago:"pagado"});setToast({t:"ok",m:"Todo pagado"});load();}
+  async function pagarTodo(distId,pend){for(const e of pend){const falt=(e.precio||0)-(e.pagado||0);await api.patch("entregas",e.id,{pagado:e.precio,estado_pago:"pagado"});if(falt>0)await registrarPagoEntrega(e,falt,metodoAb,user);}setToast({t:"ok",m:"Todo pagado"});load();}
   function openWA(phone,msg){const clean=phone.replace(/[^0-9]/g,"");let num=clean;if(!num.startsWith("51"))num="51"+num;window.open("https://wa.me/"+num+"?text="+encodeURIComponent(msg));}
 
   const grupos=dist.map(d=>{
@@ -1296,6 +1552,7 @@ function Deudores({user}){
         <div style={{background:C.amberDim,border:"1px solid rgba(251,191,36,0.2)",borderRadius:12,padding:14,marginBottom:12}}>
           <div style={{color:C.amber,fontWeight:700,fontSize:14,marginBottom:10}}>💵 Registrar pago</div>
           <div style={{display:"flex",gap:8,marginBottom:8}}>
+            <select value={metodoAb} onChange={e=>setMetodoAb(e.target.value)} style={{...IS,width:132,padding:"10px 8px",fontSize:14}}><option value="efectivo">💵 Efectivo</option><option value="yape">📱 Yape</option><option value="transferencia">🏦 Transf.</option></select>
             <input style={{...IS,flex:1}} type="number" placeholder="Monto (S/.)" value={abonos[d.id]||""} onChange={e=>setAbonos(p=>({...p,[d.id]:e.target.value}))}/>
             <Btn onClick={()=>{if(abonos[d.id]&&+abonos[d.id]>0){abonar(d.id,abonos[d.id]);setAbonos(p=>({...p,[d.id]:""}))}else setToast({t:"error",m:"Ingresá el monto"});}} variant="amber" small>Abonar</Btn>
           </div>
@@ -1373,7 +1630,12 @@ function Distribuidores(){
 // ─── DASHBOARD ──────────────────────────────────────────────────────────────
 function Dashboard({user}){
   const [inv,setInv]=useState([]); const [sales,setSales]=useState([]); const [del,setDel]=useState([]); const [loading,setLoading]=useState(true);
-  async function load(){setLoading(true);try{const [i,s,d]=await Promise.all([api.get("inventario",""),api.get("ventas",""),api.get("entregas","?estado_pago=neq.pagado")]);setInv(i);setSales(s);setDel(d);}catch(e){}setLoading(false);}
+  async function load(){setLoading(true);try{const [i,s1,s2,d]=await Promise.all([
+      getAll("inventario","?estado=eq.disponible&eliminado=eq.false&select=id,ubicacion,estado,tipo,precio"),
+      getAll("ventas","?fecha=gte."+haceDias(30)+"&estado_pago=neq.anulado&select=id,pagado,precio_venta,estado_pago,fecha"),
+      getAll("ventas","?estado_pago=in.(pendiente,parcial)&fecha=lt."+haceDias(30)+"&select=id,pagado,precio_venta,estado_pago,fecha"),
+      getAll("entregas","?estado_pago=neq.pagado&estado_pago=neq.devuelto&select=id,revendedor_nombre,precio,pagado,estado_pago")]);
+    setInv(i);setSales(s1.concat(s2));setDel(d);}catch(e){}setLoading(false);}
   useEffect(()=>{load();},[]);
   const cobV=sales.reduce((a,s)=>a+(s.pagado||0),0);
   const pendV=sales.filter(s=>s.estado_pago!=="pagado").reduce((a,s)=>a+((s.precio_venta||0)-(s.pagado||0)),0);
@@ -1386,13 +1648,13 @@ function Dashboard({user}){
     </div>
     {loading?<Spin/>:<>
       <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10,marginBottom:14}}>
-        {[["📦","Disponible",inv.filter(p=>p.estado==="disponible").length,C.blue],["💰","Cobrado","S/."+cobV.toLocaleString(),C.green],["🔴","Deuda dist.","S/."+pendE.toLocaleString(),pendE>0?C.red:C.green],["⚠️","Pend. ventas","S/."+pendV.toLocaleString(),pendV>0?C.amber:C.green]].map(([ic,l,v,c])=><div key={l} style={{background:c+"22",border:"1px solid "+c+"44",borderRadius:16,padding:"16px 14px",textAlign:"center"}}><div style={{fontSize:24,marginBottom:4}}>{ic}</div><div style={{fontSize:22,fontWeight:900,color:c}}>{v}</div><div style={{color:c,fontSize:13,fontWeight:600,marginTop:2}}>{l}</div></div>)}
+        {[["📦","Disponible",inv.filter(p=>p.estado==="disponible").length,C.blue],["💰","Cobrado 30 días","S/."+cobV.toLocaleString(),C.green],["🔴","Deuda dist.","S/."+pendE.toLocaleString(),pendE>0?C.red:C.green],["⚠️","Pend. ventas","S/."+pendV.toLocaleString(),pendV>0?C.amber:C.green]].map(([ic,l,v,c])=><div key={l} style={{background:c+"22",border:"1px solid "+c+"44",borderRadius:16,padding:"16px 14px",textAlign:"center"}}><div style={{fontSize:24,marginBottom:4}}>{ic}</div><div style={{fontSize:22,fontWeight:900,color:c}}>{v}</div><div style={{color:c,fontSize:13,fontWeight:600,marginTop:2}}>{l}</div></div>)}
       </div>
       <div style={KS}>
         <div style={{color:C.muted,fontSize:11,fontWeight:700,textTransform:"uppercase",letterSpacing:1,marginBottom:12}}>Stock por local</div>
         {TIENDAS.map(t=><div key={t} style={{display:"flex",justifyContent:"space-between",padding:"10px 0",borderBottom:"1px solid "+C.border}}>
           <span style={{fontWeight:600,fontSize:15}}>{t}</span>
-          <div style={{display:"flex",gap:12}}><span style={{color:C.green,fontSize:14,fontWeight:700}}>{inv.filter(p=>p.ubicacion===t&&p.estado==="disponible").length} disp.</span><span style={{color:C.muted,fontSize:14}}>{inv.filter(p=>p.ubicacion===t).length} total</span></div>
+          <div style={{display:"flex",gap:12}}><span style={{color:C.green,fontSize:14,fontWeight:700}}>{inv.filter(p=>p.ubicacion===t&&p.estado==="disponible").length} disp.</span><span style={{color:C.muted,fontSize:14}}>en stock</span></div>
         </div>)}
       </div>
       {Object.keys(porDist).length>0&&<div style={KS}>
@@ -1410,10 +1672,11 @@ function Dashboard({user}){
 function CierreCaja({user}){
   const [ventas,setVentas]=useState([]); const [entregas,setEntregas]=useState([]); const [loading,setLoading]=useState(true);
   const [fecha,setFecha]=useState(fechaHoyPeru()); const [cerrando,setCerrando]=useState({});
-  const isAdmin=user.rol==="admin"; const esA6=(user.tienda||"")==="NM A6";
-  const tiendas=isAdmin?TIENDAS_EMP:[user.tienda||"NM 3"];
-  async function load(){setLoading(true);try{const [v,e]=await Promise.all([api.get("ventas","?order=created_at.desc"),api.get("entregas","?order=created_at.desc")]);setVentas(v);setEntregas(e);}catch(e){}setLoading(false);}
-  useEffect(()=>{load();},[]);
+  const isAdmin=user.rol==="admin"; const esConsulta=user.rol==="consulta"; const verTodo=isAdmin||user.rol==="encargado";
+  const [pagos,setPagos]=useState([]);
+  const tiendas=verTodo?TIENDAS_EMP:[user.tienda||"NM 3"];
+  async function load(){setLoading(true);try{const [v,e,pg]=await Promise.all([getAll("ventas","?fecha=eq."+fecha+"&order=created_at.desc"),verTodo?getAll("entregas","?fecha_entrega=eq."+fecha+"&order=created_at.asc"):Promise.resolve([]),verTodo?getAll("pagos_entregas","?fecha=eq."+fecha+"&order=created_at.asc"):Promise.resolve([])]);setVentas(v);setEntregas(e);setPagos(pg);}catch(e){}setLoading(false);}
+  useEffect(()=>{load();},[fecha]);
   function ventasDia(tienda){return ventas.filter(v=>(v.fecha||"").substring(0,10)===fecha&&v.tienda===tienda&&v.estado_pago!=="anulado");}
   function pagosDist(){return entregas.filter(e=>(e.fecha_entrega||"").substring(0,10)===fecha&&(e.estado_pago==="pagado"||e.estado_pago==="parcial"));}
   async function cerrar(tienda){
@@ -1464,16 +1727,50 @@ function CierreCaja({user}){
             {trE>0&&<div style={{color:C.blue,fontSize:13}}>🏦 Transferencia: S/.{trE.toLocaleString()}</div>}
             {tjE>0&&<div style={{color:C.amber,fontSize:13}}>💳 Tarjeta: S/.{tjE.toLocaleString()}</div>}
             <div style={{marginTop:6}}>
-              {vEmp.map((v,i)=><div key={i} style={{color:C.muted,fontSize:11}}>{fmtHora(v.created_at)&&fmtHora(v.created_at)+" · "}{v.modelo} · S/.{(v.precio_venta||0).toLocaleString()}</div>)}
+              {vEmp.map((v,i)=><div key={i} style={{color:C.muted,fontSize:11}}>{horaDe(v)&&horaDe(v)+" · "}{v.modelo} · S/.{(v.precio_venta||0).toLocaleString()}</div>)}
             </div>
           </div>;
         })}
         <div style={{marginTop:4,color:C.muted,fontSize:11,fontWeight:700,letterSpacing:1,marginBottom:8}}>DETALLE DE VENTAS</div>
         {vs.map((v,i)=><div key={i} style={{display:"flex",justifyContent:"space-between",padding:"6px 0",borderBottom:"1px solid "+C.border}}>
-          <div><div style={{fontWeight:600,fontSize:14}}>{v.modelo}</div><div style={{color:C.muted,fontSize:12}}>{fmtHora(v.created_at)&&"🕐 "+fmtHora(v.created_at)+" · "}{v.empleado} · {v.metodo_pago}</div></div>
+          <div><div style={{fontWeight:600,fontSize:14}}>{v.modelo}</div><div style={{color:C.muted,fontSize:12}}>{horaDe(v)&&"🕐 "+horaDe(v)+" · "}{v.empleado} · {v.metodo_pago}</div></div>
           <span style={{color:C.green,fontWeight:700}}>S/.{(v.precio_venta||0).toLocaleString()}</span>
         </div>)}
-        <div style={{marginTop:14}}><Btn onClick={()=>cerrar(tienda)} full disabled={cerrando[tienda]}>{cerrando[tienda]?"⏳ Cerrando...":"🔒 Cerrar caja del día"}</Btn></div>
+        {!esConsulta&&<div style={{marginTop:14}}><Btn onClick={()=>cerrar(tienda)} full disabled={cerrando[tienda]}>{cerrando[tienda]?"⏳ Cerrando...":"🔒 Cerrar caja del día"}</Btn></div>}
+      </>}
+    </div>;
+  }
+  function OficinaCard(){
+    const vivas=entregas.filter(e=>e.estado_pago!=="devuelto");
+    const totalEnt=vivas.reduce((a,e)=>a+(e.precio||0),0);
+    const saldoEnt=vivas.reduce((a,e)=>a+Math.max(0,(e.precio||0)-(e.pagado||0)),0);
+    const ef=pagos.reduce((a,p)=>a+(p.pago_efectivo||0),0);
+    const yp=pagos.reduce((a,p)=>a+(p.pago_yape||0),0);
+    const tr=pagos.reduce((a,p)=>a+(p.pago_transferencia||0),0);
+    const cobrado=pagos.reduce((a,p)=>a+(p.monto||0),0);
+    const otrosM=Math.max(0,cobrado-ef-yp-tr);
+    const fila=(l,v,c)=><div style={{display:"flex",justifyContent:"space-between",padding:"8px 0",borderBottom:"1px solid "+C.border}}><span style={{color:C.muted,fontSize:14}}>{l}</span><span style={{color:c,fontWeight:700,fontSize:15}}>{v}</span></div>;
+    return <div style={{...KS,border:"1px solid rgba(251,191,36,0.3)",marginBottom:16}}>
+      <div style={{background:C.amberDim,borderRadius:10,padding:"10px 14px",marginBottom:14,display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+        <span style={{color:C.amber,fontWeight:800,fontSize:16}}>🏢 Oficina PS — Entregas</span>
+        <span style={{color:C.muted,fontSize:13}}>{vivas.length} entrega{vivas.length!==1?"s":""}</span>
+      </div>
+      {entregas.length===0&&pagos.length===0?<div style={{color:C.muted,textAlign:"center",padding:16}}>Sin movimientos este día</div>:<>
+        {fila("📦 Valor entregado",money(totalEnt),C.blue)}
+        {fila("✅ Cobrado en la caja del día",money(cobrado),C.green)}
+        {fila("⏳ Saldo pendiente de las entregas del día",money(saldoEnt),saldoEnt>0?C.red:C.green)}
+        <div style={{margin:"14px 0 10px",color:C.muted,fontSize:11,fontWeight:700,letterSpacing:1}}>COBROS RECIBIDOS</div>
+        {[["💵 Efectivo",ef,C.green],["📱 Yape",yp,C.purple],["🏦 Transferencia",tr,C.blue],["💳 Tarjeta / otros",otrosM,C.amber]].filter(([,v])=>v>0).map(([l,v,c])=><div key={l} style={{background:c+"22",border:"1px solid "+c+"44",borderRadius:10,padding:"10px 14px",marginBottom:8,display:"flex",justifyContent:"space-between"}}><span style={{color:c,fontWeight:600,fontSize:14}}>{l}</span><span style={{color:c,fontWeight:900,fontSize:16}}>{money(v)}</span></div>)}
+        {entregas.length>0&&<><div style={{margin:"14px 0 8px",color:C.muted,fontSize:11,fontWeight:700,letterSpacing:1}}>ENTREGAS DEL DÍA (N° DE TICKET)</div>
+        {entregas.map((e,i)=><div key={e.id} style={{display:"flex",justifyContent:"space-between",padding:"6px 0",borderBottom:"1px solid "+C.border,opacity:e.estado_pago==="devuelto"?0.5:1}}>
+          <div><div style={{fontWeight:600,fontSize:14}}>N° {String(i+1).padStart(4,"0")} · {e.revendedor_nombre}</div><div style={{color:C.muted,fontSize:12}}>{e.hora_entrega&&"🕐 "+e.hora_entrega+" · "}{e.marca} {e.modelo}{e.estado_pago==="devuelto"?" · DEVUELTO":""}</div></div>
+          <span style={{color:C.amber,fontWeight:700}}>{money(e.precio)}</span>
+        </div>)}</>}
+        {pagos.length>0&&<><div style={{margin:"14px 0 8px",color:C.muted,fontSize:11,fontWeight:700,letterSpacing:1}}>COBROS DEL DÍA</div>
+        {pagos.map((p,i)=><div key={p.id||i} style={{display:"flex",justifyContent:"space-between",padding:"6px 0",borderBottom:"1px solid "+C.border}}>
+          <div><div style={{fontWeight:600,fontSize:14}}>{p.revendedor_nombre}</div><div style={{color:C.muted,fontSize:12}}>{p.marca} {p.modelo}{p.empleado?" · "+p.empleado:""}</div></div>
+          <span style={{color:C.green,fontWeight:700}}>{money(p.monto)}</span>
+        </div>)}</>}
       </>}
     </div>;
   }
@@ -1488,18 +1785,7 @@ function CierreCaja({user}){
     </div>
     {loading?<Spin/>:<>
       {tiendas.map(t=><CajaCard key={t} tienda={t}/>)}
-      {(isAdmin||esA6)&&<div style={{...KS,border:"1px solid rgba(251,191,36,0.3)",marginBottom:16}}>
-        <div style={{background:C.amberDim,borderRadius:10,padding:"10px 14px",marginBottom:14,display:"flex",justifyContent:"space-between"}}>
-          <span style={{color:C.amber,fontWeight:800,fontSize:16}}>🚚 NM A6 — Pagos distribuidores</span>
-          <span style={{color:C.muted,fontSize:13}}>{pagosDist().length}</span>
-        </div>
-        {pagosDist().length===0?<div style={{color:C.muted,textAlign:"center",padding:16}}>Sin pagos de distribuidores hoy</div>:
-        <><div style={{display:"flex",justifyContent:"space-between",padding:"8px 0",borderBottom:"1px solid "+C.border}}><span style={{color:C.muted}}>💰 Total cobrado</span><span style={{color:C.amber,fontWeight:700}}>S/.{pagosDist().reduce((a,e)=>a+(e.pagado||0),0).toLocaleString()}</span></div>
-        {pagosDist().map((e,i)=><div key={i} style={{display:"flex",justifyContent:"space-between",padding:"6px 0",borderBottom:"1px solid "+C.border}}>
-          <div><div style={{fontWeight:600,fontSize:14}}>{e.revendedor_nombre}</div><div style={{color:C.muted,fontSize:12}}>{e.marca} {e.modelo}</div></div>
-          <span style={{color:C.amber,fontWeight:700}}>S/.{(e.pagado||0).toLocaleString()}</span>
-        </div>)}</>}
-      </div>}
+      {verTodo&&<OficinaCard/>}
     </>}
   </div>;
 }
@@ -1544,8 +1830,10 @@ function Usuarios(){
           <option value="empleado">Empleado (rota de tienda)</option>
           <option value="tienda">Tienda (fija)</option>
           <option value="almacen">Almacén</option>
+          <option value="encargado">Encargado (registra todo, sin costos)</option>
+          <option value="consulta">Consulta (solo ver)</option>
         </select></div>
-        {(form.rol==="tienda"||form.rol==="almacen")&&<Field label="Tienda fija" value={form.tienda} onChange={ff("tienda")} options={TIENDAS}/>}
+        {(form.rol==="tienda"||form.rol==="almacen"||form.rol==="encargado"||form.rol==="consulta")&&<Field label="Tienda fija" value={form.tienda} onChange={ff("tienda")} options={TIENDAS}/>}
       </div>
       <div style={{display:"flex",gap:10}}>
         <Btn onClick={save} full disabled={saving}>{saving?"⏳ Guardando...":"✓ Guardar"}</Btn>
@@ -1591,9 +1879,9 @@ function App(){
   const [user,setUser]=useState(()=>{
     try{const saved=localStorage.getItem("importcells_user");return saved?JSON.parse(saved):null;}catch(e){return null;}
   });
-  const [tab,setTab]=useState("dashboard");
+  const [tab,setTab]=useState(()=>{try{const sv=JSON.parse(localStorage.getItem("importcells_user")||"null");if(!sv||sv.rol==="admin")return "dashboard";return sv.rol==="encargado"?"ventas":"inventario";}catch(e){return "dashboard";}});
   function login(u){
-    setUser(u);setTab(u.rol==="admin"?"dashboard":"inventario");
+    setUser(u);setTab(u.rol==="admin"?"dashboard":(u.rol==="encargado"?"ventas":"inventario"));
     try{localStorage.setItem("importcells_user",JSON.stringify(u));}catch(e){}
   }
   function logout(){
@@ -1604,16 +1892,16 @@ function App(){
   const isAdmin=user.rol==="admin";
   const allTabs=[
     {id:"dashboard",label:"Inicio",icon:"📊",roles:["admin"]},
-    {id:"inventario",label:"Inventario",icon:"📦",roles:["admin","almacen","tienda","empleado"]},
-    {id:"entregas",label:"Entregas",icon:"🚚",roles:["admin","almacen","empleado"]},
-    {id:"ventas",label:"Ventas",icon:"💰",roles:["admin","tienda","empleado"]},
-    {id:"deudores",label:"Deudores",icon:"🔴",roles:["admin"]},
-    {id:"distribuidores",label:"Distrib.",icon:"🏪",roles:["admin"]},
-    {id:"caja",label:"Caja",icon:"📋",roles:["admin","empleado","tienda"]},
+    {id:"inventario",label:"Inventario",icon:"📦",roles:["admin","encargado","consulta","almacen","tienda","empleado"]},
+    {id:"entregas",label:"Entregas",icon:"🚚",roles:["admin","encargado","almacen","empleado"]},
+    {id:"ventas",label:"Ventas",icon:"💰",roles:["admin","encargado","consulta","tienda","empleado"]},
+    {id:"deudores",label:"Deudores",icon:"🔴",roles:["admin","encargado"]},
+    {id:"distribuidores",label:"Distrib.",icon:"🏪",roles:["admin","encargado"]},
+    {id:"caja",label:"Caja",icon:"📋",roles:["admin","encargado","consulta","empleado","tienda"]},
     {id:"usuarios",label:"Usuarios",icon:"👤",roles:["admin"]},
   ];
   const tabs=allTabs.filter(t=>t.roles.includes(user.rol));
-  return <div style={{display:"flex",flexDirection:"column",height:"100vh"}}>
+  return <div className="app-shell">
     <div className="app-header" style={{background:"#0d1424",padding:"12px 16px",display:"flex",alignItems:"center",justifyContent:"space-between",borderBottom:"1px solid rgba(99,179,237,0.15)",flexShrink:0,paddingTop:"max(12px,env(safe-area-inset-top))"}}>
       <div style={{display:"flex",alignItems:"center",gap:8}}>
         <span style={{fontSize:18}}>📱</span>
@@ -1628,6 +1916,8 @@ function App(){
         <button onClick={logout} style={{background:C.redDim,border:"1px solid rgba(248,113,113,0.3)",borderRadius:8,padding:"6px 12px",color:C.red,cursor:"pointer",fontSize:13,fontWeight:700}}>Salir</button>
       </div>
     </div>
+    {isAdmin&&<AdminAlertas/>}
+    <div className="app-body">
     <div className="app-content" style={{flex:1,overflow:"hidden",display:"flex",flexDirection:"column"}}>
       {tab==="dashboard"&&<Dashboard user={user}/>}
       {tab==="inventario"&&<Inventario user={user}/>}
@@ -1639,11 +1929,12 @@ function App(){
       {tab==="usuarios"&&<Usuarios/>}
     </div>
     <div className="app-nav" style={{background:"#0d1424",borderTop:"1px solid rgba(99,179,237,0.15)",display:"flex",flexShrink:0,paddingBottom:"max(14px,env(safe-area-inset-bottom))"}}>
-      {tabs.map(t=><button key={t.id} className="app-nav-btn" onClick={()=>setTab(t.id)} style={{flex:1,display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",padding:"12px 4px 8px",background:"none",border:"none",cursor:"pointer",gap:4,minHeight:72,position:"relative"}}>
+      {tabs.map(t=><button key={t.id} className={"app-nav-btn"+(tab===t.id?" activo":"")} onClick={()=>setTab(t.id)} style={{flex:1,display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",padding:"12px 4px 8px",background:"none",border:"none",cursor:"pointer",gap:4,minHeight:72,position:"relative"}}>
         {tab===t.id&&<div className="app-nav-underline" style={{position:"absolute",top:0,left:"20%",right:"20%",height:3,borderRadius:"0 0 4px 4px",background:C.blue}}/>}
         <span className="nav-icon" style={{fontSize:tab===t.id?32:26,lineHeight:1}}>{t.icon}</span>
         <span style={{fontSize:11,color:tab===t.id?C.blue:C.muted,fontWeight:tab===t.id?800:500}}>{t.label}</span>
       </button>)}
+    </div>
     </div>
   </div>;
 }
