@@ -134,8 +134,12 @@ function horaDe(s){return s&&s.hora_venta?s.hora_venta:fmtHora(s&&s.created_at);
 // Columnas del inventario SIN costo ni proveedor. Quien no es admin nunca recibe
 // el precio de compra desde el servidor (no solo se esconde en pantalla).
 const COLS_SIN_COSTO="id,imei,imei2,marca,modelo,color,almacenamiento,precio,precio_mayorista,ubicacion,estado,created_at,foto,notas,tipo,ram,fecha_ingreso,fecha_venta,eliminado,agregado_por,vendido_por,cliente_final,tienda_venta";
+// INTERRUPTOR TEMPORAL: mientras sea true, el encargado (Elías) puede ver y llenar costo y proveedor
+// al armar el inventario. Para quitárselo después: cambiar a false y subir el archivo.
+const ENC_VE_COSTO=true;
+function veCosto(u){return !!u&&(u.rol==="admin"||(u.rol==="encargado"&&ENC_VE_COSTO));}
 function invSel(u){
-  if(u&&u.rol==="admin")return "";
+  if(veCosto(u))return "";
   if(u&&u.rol==="consulta")return "&select="+COLS_SIN_COSTO.replace("precio_mayorista,","");
   return "&select="+COLS_SIN_COSTO;
 }
@@ -235,7 +239,7 @@ const KS={background:C.card,border:"1px solid "+C.border,borderRadius:16,padding
 // Subí este número cada vez que subís un index.html nuevo — se ve chiquito
 // en la esquina de la app (login y header), así siempre podés confirmar de
 // una mirada si el cambio realmente cargó, sin adivinar por la memoria caché.
-const APP_VERSION="v2026.12.16-1";
+const APP_VERSION="v2026.12.22-1";
 const TIENDAS=["Almacén Central","Oficina PS","NM 3","NM A6","NM D5","PD C","PD S"];
 const TIENDAS_EMP=["NM 3","NM A6","NM D5","PD C","PD S"];
 const MARCAS=["Apple","Samsung","Xiaomi","Motorola","Huawei","OnePlus","Google","Sony","Realme","OPPO","Vivo","Nokia","Honor","Tecno","Infinix"];
@@ -619,6 +623,290 @@ function Papelera({onClose,onRestore,user}){
   </div>;
 }
 
+// ─── Colores de marca (esquema de la guía visual) ───
+// main = color principal de la etiqueta. Para texto sobre el fondo oscuro de la app
+// se aclara automáticamente si es muy oscuro (Samsung, Motorola, Nothing, Sony...).
+const BRAND_MAIN={apple:"#F5F5F7",samsung:"#1428A0",xiaomi:"#FF6900",poco:"#FFD400",infinix:"#00C853",motorola:"#001489",honor:"#00B5E2",tecno:"#0066FF",realme:"#FFC107",oppo:"#008941",huawei:"#CF0A2C",lenovo:"#E2231A","google pixel":"#4285F4",oneplus:"#F5010C",vivo:"#415FFF",nothing:"#1A1A1A",sony:"#263238",nokia:"#124191",ugreen:"#00A862"};
+const BRAND_ALIAS={iphone:"apple",ios:"apple",redmi:"xiaomi",mi:"xiaomi",google:"google pixel",pixel:"google pixel",moto:"motorola","one plus":"oneplus"};
+const BRAND_FALLBACK=["#38bdf8","#a78bfa","#4ade80","#fbbf24","#22d3ee","#f87171"];
+function brandKey(marca){const k=(marca||"").toString().trim().toLowerCase().replace(/\s+/g," ");return BRAND_ALIAS[k]||k;}
+function brandMain(marca){
+  const k=brandKey(marca);
+  if(BRAND_MAIN[k])return BRAND_MAIN[k];
+  let h=0;for(const ch of k)h=(h*31+ch.charCodeAt(0))%997;
+  return BRAND_FALLBACK[h%BRAND_FALLBACK.length];
+}
+function hexLum(hex){const n=parseInt(hex.slice(1),16);const r=(n>>16)&255,g=(n>>8)&255,b=n&255;return (0.299*r+0.587*g+0.114*b)/255;}
+function hexMix(hex,amt){const n=parseInt(hex.slice(1),16);const m=c=>Math.round(c+(255-c)*amt).toString(16).padStart(2,"0");return "#"+m((n>>16)&255)+m((n>>8)&255)+m(n&255);}
+function brandOnText(marca){return hexLum(brandMain(marca))>0.6?"#0b1020":"#ffffff";}
+function brandText(marca){const c=brandMain(marca);return hexLum(c)<0.25?hexMix(c,0.6):c;}
+
+// ─── Accesorios (cargadores, audífonos, cables...) — tabla aparte "accesorios", sin IMEI ───
+const CATS_ACC=["Cargador","Cable","Audífonos","Parlante","Case / Funda","Protector de pantalla","Power bank","Memoria / USB","Otro"];
+const COLS_ACC_SIN_COSTO="id,codigo_barras,nombre,marca,categoria,cantidad,precio,precio_mayorista,ubicacion,notas,agregado_por,eliminado,created_at";
+function accSel(u){
+  if(veCosto(u))return "";
+  if(u&&u.rol==="consulta")return "&select="+COLS_ACC_SIN_COSTO.replace("precio_mayorista,","");
+  return "&select="+COLS_ACC_SIN_COSTO;
+}
+
+// Escáner de códigos de barras de productos (EAN/UPC/Code128...). Es APARTE del escáner de IMEI.
+function BarcodeScanner({onScan,onClose}){
+  const [found,setFound]=useState(null); const [aviso,setAviso]=useState(null);
+  const [camError,setCamError]=useState(null); const [starting,setStarting]=useState(true);
+  const foundRef=useRef(null);
+  useEffect(()=>{
+    let cancelled=false;
+    const scanner=new Html5Qrcode("bc-web-box",{
+      formatsToSupport:[Html5QrcodeSupportedFormats.EAN_13,Html5QrcodeSupportedFormats.EAN_8,Html5QrcodeSupportedFormats.UPC_A,Html5QrcodeSupportedFormats.UPC_E,Html5QrcodeSupportedFormats.CODE_128,Html5QrcodeSupportedFormats.CODE_39,Html5QrcodeSupportedFormats.QR_CODE],
+      verbose:false,
+    });
+    const onDetect=text=>{
+      const clean=(text||"").replace(/\s/g,"");
+      if(!clean||foundRef.current)return;
+      if(/^SN/i.test(clean)){setAviso("Ese es el código de serie (SN). Apuntá al código de barras principal (el de números).");return;}
+      foundRef.current=clean;setFound(clean);setAviso(null);
+    };
+    async function tryStart(){
+      setCamError(null);setStarting(true);
+      try{
+        await scanner.start({facingMode:"environment",width:{ideal:1280},height:{ideal:720}},{fps:8,qrbox:{width:300,height:130}},onDetect,()=>{});
+        if(!cancelled)setStarting(false);
+        return;
+      }catch(e1){ if(cancelled)return; }
+      try{
+        const cams=await Html5Qrcode.getCameras();
+        if(!cams||cams.length===0)throw new Error("No se encontró ninguna cámara disponible.");
+        const cam=cams[cams.length-1];
+        await scanner.start({deviceId:{exact:cam.id}},{fps:8,qrbox:{width:300,height:130}},onDetect,()=>{});
+        if(!cancelled)setStarting(false);
+      }catch(e2){
+        if(!cancelled){setStarting(false);setCamError((e2&&e2.message)||"No se pudo activar la cámara. Revisá el permiso de cámara del navegador.");}
+      }
+    }
+    tryStart();
+    return()=>{cancelled=true;try{const p=scanner.stop();if(p&&typeof p.catch==="function")p.catch(()=>{});}catch(e){}};
+  },[]);
+  function reset(){foundRef.current=null;setFound(null);setAviso(null);}
+  return <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.95)",zIndex:9999,display:"flex",flexDirection:"column"}}>
+    <div style={{padding:"16px 20px",display:"flex",alignItems:"center",justifyContent:"space-between",background:"rgba(0,0,0,0.5)"}}>
+      <span style={{color:"#fff",fontWeight:800,fontSize:18}}>🎧 Escanear código de barras</span>
+      <button onClick={onClose} style={{background:"rgba(255,255,255,0.15)",border:"none",color:"#fff",padding:"8px 18px",borderRadius:99,cursor:"pointer",fontSize:15,fontWeight:700}}>✕</button>
+    </div>
+    <div style={{flex:1,display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",gap:16,padding:16}}>
+      <div id="bc-web-box" style={{width:"90vw",maxWidth:380,borderRadius:16,overflow:"hidden",border:"3px solid "+(found?C.green:C.blue)}}/>
+      {starting&&!camError&&<div style={{color:"rgba(255,255,255,0.7)",fontSize:14}}>Activando cámara...</div>}
+      {camError&&<div style={{background:C.redDim,border:"1px solid "+C.red,borderRadius:16,padding:18,width:"90vw",maxWidth:380,textAlign:"center"}}>
+        <div style={{color:C.red,fontWeight:800,marginBottom:6}}>⚠️ No se pudo abrir la cámara</div>
+        <div style={{color:C.text,fontSize:13}}>{camError}</div>
+      </div>}
+      {!found&&!starting&&!camError&&<div style={{color:"rgba(255,255,255,0.7)",fontSize:14,textAlign:"center"}}>Apuntá al código de barras del producto<br/>(el de números, no el de serie SN)</div>}
+      {aviso&&!found&&<div style={{color:C.amber,fontSize:13,textAlign:"center",maxWidth:340}}>⚠️ {aviso}</div>}
+      {found&&<div style={{background:C.card,border:"2px solid "+C.green,borderRadius:16,padding:18,width:"90vw",maxWidth:380}}>
+        <div style={{color:C.muted,fontSize:12,marginBottom:8}}>✅ Código detectado:</div>
+        <div style={{color:C.green,fontSize:22,fontWeight:900,fontFamily:"monospace",letterSpacing:2,wordBreak:"break-all"}}>{found}</div>
+        <div style={{display:"flex",gap:10,marginTop:14}}>
+          <Btn onClick={reset} variant="ghost" full>Reintentar</Btn>
+          <Btn onClick={()=>onScan(found)} variant="success" full>✓ Usar código</Btn>
+        </div>
+      </div>}
+    </div>
+  </div>;
+}
+
+function Accesorios({user}){
+  const [items,setItems]=useState([]); const [loading,setLoading]=useState(true); const [errorCarga,setErrorCarga]=useState(false);
+  const [toast,setToast]=useState(null); const [show,setShow]=useState(false); const [saving,setSaving]=useState(false);
+  const [editItem,setEditItem]=useState(null); const [showScan,setShowScan]=useState(false);
+  const [search,setSearch]=useState(""); const [catF,setCatF]=useState("todas");
+  const [existente,setExistente]=useState(null);
+  const timer=useRef(null);
+  const isAdmin=user.rol==="admin"; const verCosto=veCosto(user); const esConsulta=user.rol==="consulta";
+  const canManage=isAdmin||user.rol==="encargado"; const canEdit=canManage||user.rol==="almacen";
+  const E={codigo_barras:"",nombre:"",marca:"",categoria:"Cargador",cantidad:"1",precio:"",precio_mayorista:"",costo:"",proveedor:"",ubicacion:user.tienda||"Almacén Central",notas:""};
+  const [form,setForm]=useState(E); const ff=k=>v=>setForm(p=>({...p,[k]:v}));
+
+  async function load(){
+    setLoading(true);setErrorCarga(false);
+    try{setItems(await getAll("accesorios","?eliminado=eq.false&order=nombre.asc"+accSel(user)));}
+    catch(e){setErrorCarga(true);}
+    setLoading(false);
+  }
+  useEffect(()=>{load();},[]);
+
+  function cerrarForm(){setShow(false);setEditItem(null);setExistente(null);setForm(E);}
+
+  // Busca el código: si ya existe en ESTA ubicación, se sumará al stock; si existe en otra, se copian sus datos.
+  async function buscarCodigo(code,ubic,soloExistente){
+    const c=(code||"").trim();
+    if(c.length<4||editItem){setExistente(null);return;}
+    try{
+      const r=await api.get("accesorios","?codigo_barras=eq."+encodeURIComponent(c)+"&eliminado=eq.false"+accSel(user));
+      const u=ubic||form.ubicacion;
+      const aqui=r.find(x=>x.ubicacion===u)||null;
+      if(soloExistente){setExistente(aqui);return;}
+      if(!r.length){setExistente(null);setToast({t:"ok",m:"Código nuevo — completá los datos del producto"});return;}
+      const b=aqui||r[0];
+      setForm(p=>({...p,nombre:b.nombre||"",marca:b.marca||"",categoria:b.categoria||p.categoria,precio:b.precio||"",precio_mayorista:b.precio_mayorista||"",costo:verCosto?(b.costo||""):"",proveedor:verCosto?(b.proveedor||""):"",cantidad:"1"}));
+      setExistente(aqui);
+      setToast({t:"ok",m:aqui?"✅ Ya está en "+u+" (stock "+(aqui.cantidad||0)+") — lo que pongas en Cantidad se SUMA":"✅ Producto conocido — datos cargados"});
+    }catch(e){setToast({t:"error",m:"No se pudo buscar el código (revisá la conexión)"});}
+  }
+  function onCodigo(v){
+    ff("codigo_barras")(v);setExistente(null);
+    clearTimeout(timer.current);
+    if((v||"").trim().length>=8)timer.current=setTimeout(()=>buscarCodigo(v),700);
+  }
+
+  async function guardar(){
+    if(!form.nombre.trim()){setToast({t:"error",m:"El nombre del producto es obligatorio"});return;}
+    const cant=parseInt(form.cantidad,10);
+    if(isNaN(cant)||cant<0||(!editItem&&cant<1)){setToast({t:"error",m:"Ingresá una cantidad válida"});return;}
+    const precio=+form.precio;
+    if(!precio||precio<=0){setToast({t:"error",m:"Ingresá un precio válido"});return;}
+    setSaving(true);
+    try{
+      const codigo=(form.codigo_barras||"").trim();
+      const base={codigo_barras:codigo||null,nombre:form.nombre.trim(),marca:(form.marca||"").trim(),categoria:form.categoria,precio,precio_mayorista:+(form.precio_mayorista||0),ubicacion:form.ubicacion,notas:form.notas||"",updated_at:new Date().toISOString()};
+      if(verCosto){base.costo=+(form.costo||0);base.proveedor=form.proveedor||"";}
+      let msg="";
+      if(editItem){
+        await api.patch("accesorios",editItem.id,{...base,cantidad:cant});
+        msg="Accesorio actualizado";
+      }else{
+        let ex=existente;
+        if(!ex&&codigo){
+          const r=await api.get("accesorios","?codigo_barras=eq."+encodeURIComponent(codigo)+"&ubicacion=eq."+encodeURIComponent(form.ubicacion)+"&eliminado=eq.false&select=id,cantidad");
+          if(r.length)ex=r[0];
+        }
+        if(ex){
+          const nueva=(ex.cantidad||0)+cant;
+          await api.patch("accesorios",ex.id,{...base,cantidad:nueva});
+          msg="✅ Stock sumado: ahora hay "+nueva+" en "+form.ubicacion;
+        }else{
+          await api.post("accesorios",{...base,cantidad:cant,agregado_por:user.nombre,eliminado:false});
+          msg="✅ Accesorio agregado";
+        }
+      }
+      try{await api.post("auditoria",{usuario:user.nombre,accion:editItem?"Editó accesorio":"Agregó accesorio",tabla:"accesorios",detalle:form.nombre.trim()+" x"+cant+" ("+form.ubicacion+")"});}catch(e){}
+      setToast({t:"ok",m:msg});cerrarForm();load();
+    }catch(e){setToast({t:"error",m:"Error: "+e.message});}
+    setSaving(false);
+  }
+  async function ajustar(a,delta){
+    const n=Math.max(0,(a.cantidad||0)+delta);
+    if(n===(a.cantidad||0))return;
+    setItems(l=>l.map(x=>x.id===a.id?{...x,cantidad:n}:x));
+    try{await api.patch("accesorios",a.id,{cantidad:n,updated_at:new Date().toISOString()});}
+    catch(e){setToast({t:"error",m:"No se pudo cambiar el stock"});load();}
+  }
+  async function borrar(a){
+    if(!window.confirm("¿Eliminar "+a.nombre+" ("+(a.ubicacion||"")+") del inventario de accesorios?"))return;
+    try{
+      await api.patch("accesorios",a.id,{eliminado:true,updated_at:new Date().toISOString()});
+      try{await api.post("auditoria",{usuario:user.nombre,accion:"Eliminó accesorio",tabla:"accesorios",detalle:a.nombre+" ("+(a.ubicacion||"")+")"});}catch(e){}
+      setToast({t:"ok",m:"Accesorio eliminado"});load();
+    }catch(e){setToast({t:"error",m:"Error: "+e.message});}
+  }
+  function editar(a){
+    setEditItem(a);setExistente(null);
+    setForm({codigo_barras:a.codigo_barras||"",nombre:a.nombre||"",marca:a.marca||"",categoria:a.categoria||"Otro",cantidad:String(a.cantidad||0),precio:a.precio||"",precio_mayorista:a.precio_mayorista||"",costo:a.costo||"",proveedor:a.proveedor||"",ubicacion:a.ubicacion||"Almacén Central",notas:a.notas||""});
+    setShow(true);
+  }
+
+  const q=search.trim().toLowerCase();
+  const filtrados=items.filter(a=>{
+    if(catF!=="todas"&&(a.categoria||"Otro")!==catF)return false;
+    if(!q)return true;
+    return [a.nombre,a.marca,a.codigo_barras,a.categoria,a.ubicacion].some(x=>(x||"").toString().toLowerCase().includes(q));
+  });
+  const totalUnid=items.reduce((s,a)=>s+(a.cantidad||0),0);
+  const catsPresentes=Array.from(new Set(items.map(a=>a.categoria||"Otro")));
+
+  return <div style={{flex:1,overflowY:"auto",padding:16}}>
+    <Toast msg={toast} onClose={()=>setToast(null)}/>
+    {showScan&&<BarcodeScanner onScan={v=>{setShowScan(false);setForm(p=>({...p,codigo_barras:v}));buscarCodigo(v);}} onClose={()=>setShowScan(false)}/>}
+    <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:16}}>
+      <h2 style={{fontSize:24,fontWeight:900,color:C.text}}>🎧 Accesorios</h2>
+      <div style={{display:"flex",gap:8}}>
+        <button onClick={load} style={{background:C.card,border:"1px solid "+C.border,borderRadius:12,padding:"10px 14px",color:C.muted,cursor:"pointer"}}>🔄</button>
+        {canEdit&&<Btn onClick={()=>{if(show)cerrarForm();else{setEditItem(null);setExistente(null);setForm(E);setShow(true);}}} small>{show?"✕":"+ Agregar"}</Btn>}
+      </div>
+    </div>
+    {errorCarga&&<div style={{background:C.redDim,border:"1px solid "+C.red,borderRadius:14,padding:14,color:C.red,fontSize:14,marginBottom:14}}>⚠️ No se pudo cargar los accesorios. Si es la primera vez, falta crear la tabla en Supabase (SQL de accesorios). Si ya la creaste, revisá la conexión y toca 🔄.</div>}
+    <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10,marginBottom:16}}>
+      {[["Productos",items.length,C.blue],["Unidades en stock",totalUnid,C.green]].map(([l,v,c])=><div key={l} style={{...KS,marginBottom:0,textAlign:"center",padding:14}}><div style={{color:c,fontWeight:900,fontSize:26}}>{v}</div><div style={{color:C.muted,fontSize:12}}>{l}</div></div>)}
+    </div>
+    {show&&<div style={{...KS,border:"2px solid "+C.blue}} className="su">
+      <div style={{color:C.blue,fontWeight:800,fontSize:17,marginBottom:14}}>{editItem?"✏️ Editar accesorio":"➕ Nuevo accesorio"}</div>
+      <div style={{marginBottom:12}}>
+        <label style={LS}>Código de barras (escanear o pistola)</label>
+        <div style={{display:"flex",gap:8}}>
+          <ImeiInput value={form.codigo_barras} onChange={onCodigo} placeholder="Escanear o escribir el código" style={{flex:1}}/>
+          <button onClick={()=>setShowScan(true)} style={{background:C.blueDim,border:"2px solid "+C.blue,borderRadius:12,padding:"0 16px",cursor:"pointer",fontSize:20,color:C.blue}}>⬛</button>
+        </div>
+        <div style={{color:C.muted,fontSize:11,marginTop:4}}>Usá el código de barras de números (EAN), no el de serie SN. Es opcional.</div>
+      </div>
+      {existente&&<div style={{background:C.amberDim,border:"1px solid "+C.amber,borderRadius:12,padding:"10px 14px",color:C.amber,fontSize:13,fontWeight:700,marginBottom:12}}>📦 Ya está registrado en {form.ubicacion} (stock {existente.cantidad||0}). Lo que pongas en Cantidad se SUMA al stock.</div>}
+      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12,marginBottom:12}}>
+        <div style={{gridColumn:"1 / span 2"}}><Field label="Nombre del producto ★" value={form.nombre} onChange={ff("nombre")} placeholder="Ej: Cargador 30W USB-C GaN"/></div>
+        <Field label="Marca" value={form.marca} onChange={ff("marca")} placeholder="Ej: UGREEN, Lenovo, Xiaomi"/>
+        <Field label="Categoría" value={form.categoria} onChange={ff("categoria")} options={CATS_ACC}/>
+        <Field label={editItem?"Cantidad en stock":"Cantidad a ingresar ★"} value={form.cantidad} onChange={ff("cantidad")} type="number"/>
+        <Field label="Ubicación" value={form.ubicacion} onChange={v=>{ff("ubicacion")(v);if(!editItem&&form.codigo_barras)buscarCodigo(form.codigo_barras,v,true);}} options={TIENDAS}/>
+        <Field label="Precio público (S/.) ★" value={form.precio} onChange={ff("precio")} type="number"/>
+        {!esConsulta&&<Field label="Precio mayorista (S/.)" value={form.precio_mayorista} onChange={ff("precio_mayorista")} type="number"/>}
+        {verCosto&&<Field label="Costo (S/.) 🔒" value={form.costo} onChange={ff("costo")} type="number"/>}
+        {verCosto&&<Field label="Proveedor" value={form.proveedor} onChange={ff("proveedor")} placeholder="Ej: Juan Pérez"/>}
+      </div>
+      <Field label="Notas" value={form.notas} onChange={ff("notas")} placeholder="Observaciones..."/>
+      <div style={{display:"flex",gap:10,marginTop:14}}>
+        <Btn onClick={guardar} full disabled={saving}>{saving?"⏳ Guardando...":(editItem?"✓ Guardar cambios":(existente?"✓ Sumar al stock":"✓ Guardar accesorio"))}</Btn>
+        <Btn onClick={cerrarForm} variant="ghost">✕</Btn>
+      </div>
+    </div>}
+    <input style={{...IS,marginBottom:10}} placeholder="🔍 Buscar por nombre, marca, código o tienda..." value={search} onChange={e=>setSearch(e.target.value)}/>
+    {catsPresentes.length>1&&<div style={{display:"flex",gap:8,overflowX:"auto",paddingBottom:10,marginBottom:6}}>
+      {["todas",...catsPresentes].map(c=><button key={c} onClick={()=>setCatF(c)} style={{flexShrink:0,background:catF===c?C.blueDim:C.card,border:"1px solid "+(catF===c?C.blue:C.border),color:catF===c?C.blue:C.muted,borderRadius:99,padding:"6px 14px",cursor:"pointer",fontSize:13,fontWeight:700}}>{c==="todas"?"Todas":c}</button>)}
+    </div>}
+    {loading?<div style={{textAlign:"center",color:C.muted,padding:30}}>Cargando...</div>
+    :filtrados.length===0?<div style={{textAlign:"center",color:C.muted,padding:30}}>{items.length===0?"Todavía no hay accesorios. Toca + Agregar y escanea el código de barras.":"Sin resultados"}</div>
+    :filtrados.map(a=>{
+      const bt=brandText(a.marca); const cant=a.cantidad||0;
+      return <div key={a.id} style={{...KS,padding:14,marginBottom:10,border:"1.5px solid "+brandMain(a.marca),background:"linear-gradient(90deg,"+brandMain(a.marca)+"88,rgba(17,24,39,0.97) 70%)",opacity:cant===0?0.65:1}}>
+        <div style={{display:"flex",justifyContent:"space-between",gap:10,alignItems:"flex-start"}}>
+          <div style={{minWidth:0,flex:1}}>
+            <div style={{fontWeight:800,fontSize:16,color:C.text}}>{a.nombre}</div>
+            <div style={{display:"flex",gap:6,flexWrap:"wrap",marginTop:6,alignItems:"center"}}>
+              {a.marca&&<span style={{background:bt+"26",color:bt,padding:"2px 10px",borderRadius:99,fontSize:12,fontWeight:800,border:"1px solid "+bt+"55"}}>{a.marca}</span>}
+              <span style={{background:"rgba(255,255,255,0.08)",color:C.muted,padding:"2px 8px",borderRadius:6,fontSize:11}}>{a.categoria||"Otro"}</span>
+              {a.ubicacion&&<span style={{color:C.amber,fontSize:12,fontWeight:700}}>📍 {a.ubicacion}</span>}
+            </div>
+            {a.codigo_barras&&<div style={{fontFamily:"monospace",color:C.blue,fontSize:12,marginTop:6}}>{a.codigo_barras}</div>}
+            <div style={{display:"flex",gap:12,marginTop:6,alignItems:"center",flexWrap:"wrap"}}>
+              <span style={{color:C.green,fontWeight:900,fontSize:17}}>S/.{a.precio||0}</span>
+              {!esConsulta&&a.precio_mayorista>0&&<span style={{color:C.purple,fontSize:12}}>May: S/.{a.precio_mayorista}</span>}
+              {verCosto&&a.costo>0&&<span style={{color:C.muted,fontSize:12}}>Costo: S/.{a.costo}</span>}
+            </div>
+          </div>
+          <div style={{textAlign:"center",flexShrink:0}}>
+            <div style={{color:cant===0?C.red:(cant<=2?C.amber:C.text),fontWeight:900,fontSize:28,lineHeight:1}}>{cant}</div>
+            <div style={{color:C.muted,fontSize:11,marginBottom:6}}>{cant===0?"AGOTADO":"en stock"}</div>
+            {canEdit&&<div style={{display:"flex",gap:6}}>
+              <button onClick={()=>ajustar(a,-1)} style={{width:34,height:34,borderRadius:10,border:"1px solid "+C.border,background:C.card,color:C.text,fontSize:18,cursor:"pointer"}}>−</button>
+              <button onClick={()=>ajustar(a,1)} style={{width:34,height:34,borderRadius:10,border:"1px solid "+C.border,background:C.card,color:C.text,fontSize:18,cursor:"pointer"}}>+</button>
+            </div>}
+          </div>
+        </div>
+        {canManage&&<div style={{display:"flex",gap:8,marginTop:10}}>
+          <Btn onClick={()=>editar(a)} variant="ghost" small>✏️ Editar</Btn>
+          <Btn onClick={()=>borrar(a)} variant="ghost" small>🗑️</Btn>
+        </div>}
+      </div>;
+    })}
+  </div>;
+}
+
 function Inventario({user}){
   const [items,setItems]=useState([]); const [modelosSug,setModelosSug]=useState([]); const [loading,setLoading]=useState(true);
   const [coloresGuardados,setColoresGuardados]=useState([]); const [proveedoresGuardados,setProveedoresGuardados]=useState([]);
@@ -630,7 +918,7 @@ function Inventario({user}){
   const [expanded,setExpanded]=useState({});
   const [otros,setOtros]=useState([]); const [tipoTab,setTipoTab]=useState("todos");
   const toggleGroup=k=>setExpanded(p=>({...p,[k]:!p[k]}));
-  const isAdmin=user.rol==="admin"; const esConsulta=user.rol==="consulta"; const canManage=isAdmin||user.rol==="encargado"; const canEdit=canManage||user.rol==="almacen";
+  const isAdmin=user.rol==="admin"; const verCosto=veCosto(user); const esConsulta=user.rol==="consulta"; const canManage=isAdmin||user.rol==="encargado"; const canEdit=canManage||user.rol==="almacen";
   const E={imei:"",imei2:"",marca:"",modelo:"",color:"",almacenamiento:"",ram:"",precio:"",precio_mayorista:"",costo:"",ubicacion:user.tienda||"Almacén Central",tipo:"libre",proveedor:"",notas:""};
   const [form,setForm]=useState(E); const ff=k=>v=>setForm(p=>({...p,[k]:v}));
   const [modeloInput,setModeloInput]=useState(""); const [showSug,setShowSug]=useState(false);
@@ -727,7 +1015,7 @@ function Inventario({user}){
   async function saveEdit(){
     setSaving(true);
     try{
-      const upd={marca:form.marca,modelo:form.modelo,color:form.color,almacenamiento:form.almacenamiento,ram:form.ram,precio:+form.precio,precio_mayorista:+(form.precio_mayorista||0),costo:+(form.costo||0),tipo:form.tipo,ubicacion:form.ubicacion,proveedor:form.proveedor||"",imei:form.imei,imei2:form.imei2||"",notas:form.notas};if(!isAdmin){delete upd.costo;delete upd.proveedor;}await api.patch("inventario",editItem.id,upd);
+      const upd={marca:form.marca,modelo:form.modelo,color:form.color,almacenamiento:form.almacenamiento,ram:form.ram,precio:+form.precio,precio_mayorista:+(form.precio_mayorista||0),costo:+(form.costo||0),tipo:form.tipo,ubicacion:form.ubicacion,proveedor:form.proveedor||"",imei:form.imei,imei2:form.imei2||"",notas:form.notas};if(!verCosto){delete upd.costo;delete upd.proveedor;}await api.patch("inventario",editItem.id,upd);
       await saveNewColorAndProv();
       setToast({t:"ok",m:"Teléfono actualizado"});setEditItem(null);setForm(E);load();
     }catch(e){setToast({t:"error",m:"Error: "+e.message});}
@@ -753,8 +1041,6 @@ function Inventario({user}){
     if(!grupos[k])grupos[k]={marca:p.marca,modelo:p.modelo,almacenamiento:p.almacenamiento,ram:p.ram,tipo:p.tipo,items:[]};
     grupos[k].items.push(p);
   });
-  const BRAND_COLORS=[C.blue,C.purple,C.green,C.amber,C.cyan,C.red];
-  function brandColor(marca){let h=0;for(const ch of (marca||""))h=(h*31+ch.charCodeAt(0))%997;return BRAND_COLORS[h%BRAND_COLORS.length];}
   const gruposOrdenados=Object.entries(grupos).sort((a,b)=>((a[1].marca||"")+(a[1].modelo||"")).localeCompare((b[1].marca||"")+(b[1].modelo||"")));
 
   function PhoneCard({p}){
@@ -772,12 +1058,12 @@ function Inventario({user}){
         {p.almacenamiento&&<span style={{background:C.blueDim,color:C.blue,padding:"2px 8px",borderRadius:6,fontSize:12}}>{p.almacenamiento}</span>}
         {p.ram&&<span style={{background:C.purpleDim,color:C.purple,padding:"2px 8px",borderRadius:6,fontSize:12}}>RAM: {p.ram}</span>}
         {p.ubicacion&&<span style={{background:C.amberDim,color:C.amber,padding:"2px 8px",borderRadius:6,fontSize:12}}>{p.ubicacion}</span>}
-        {isAdmin&&p.proveedor&&<span style={{background:"rgba(167,139,250,0.10)",color:C.purple,padding:"2px 8px",borderRadius:6,fontSize:12}}>🏷️ {p.proveedor}</span>}
+        {verCosto&&p.proveedor&&<span style={{background:"rgba(167,139,250,0.10)",color:C.purple,padding:"2px 8px",borderRadius:6,fontSize:12}}>🏷️ {p.proveedor}</span>}
       </div>
       <div style={{display:"flex",flexWrap:"wrap",gap:8,alignItems:"center",marginBottom:6}}>
         <span style={{color:C.green,fontWeight:900,fontSize:18}}>S/.{(p.precio||0).toLocaleString()}</span>
         {!esConsulta&&p.precio_mayorista>0&&<span style={{color:C.purple,fontSize:13,background:C.purpleDim,padding:"2px 8px",borderRadius:6}}>May: S/.{p.precio_mayorista}</span>}
-        {isAdmin&&p.costo>0&&<span style={{color:C.muted,fontSize:13}}>Costo: S/.{p.costo}</span>}
+        {verCosto&&p.costo>0&&<span style={{color:C.muted,fontSize:13}}>Costo: S/.{p.costo}</span>}
         <span style={badge(p.estado)}>{p.estado}</span>
         <span style={badge(isReg?"registrado":"libre")}>{isReg?"✅ Reg":"📱 Libre"}</span>
       </div>
@@ -850,9 +1136,9 @@ function Inventario({user}){
         <div><label style={LS}>Tipo</label><select style={{...IS,appearance:"none"}} value={form.tipo} onChange={e=>ff("tipo")(e.target.value)}><option value="libre">📱 Libre</option><option value="registrado">✅ Registrado</option></select></div>
         <Field label="Precio público (S/.) ★" value={form.precio} onChange={ff("precio")} type="number"/>
         <Field label="Precio mayorista (S/.)" value={form.precio_mayorista} onChange={ff("precio_mayorista")} type="number"/>
-        {isAdmin&&<Field label="Costo (S/.) 🔒" value={form.costo} onChange={ff("costo")} type="number"/>}
+        {verCosto&&<Field label="Costo (S/.) 🔒" value={form.costo} onChange={ff("costo")} type="number"/>}
         <Field label="Ubicación" value={form.ubicacion} onChange={ff("ubicacion")} options={TIENDAS}/>
-        <div style={{position:"relative",display:isAdmin?"block":"none"}}>
+        <div style={{position:"relative",display:verCosto?"block":"none"}}>
           <label style={LS}>Proveedor</label>
           <input style={IS} value={provInput} placeholder="Ej: Juan Pérez..." onChange={e=>onProvChange(e.target.value)} onFocus={()=>provInput&&setShowProvSug(proveedoresTodos.some(p=>p.toLowerCase().includes(provInput.toLowerCase())))}/>
           {showProvSug&&<div style={{position:"absolute",top:"100%",left:0,right:0,background:"#1e293b",borderRadius:10,border:"1px solid "+C.border,zIndex:100,maxHeight:180,overflowY:"auto"}}>
@@ -914,19 +1200,19 @@ function Inventario({user}){
         const total=g.items.length;
         const isOpen=search.trim()!==""||!!expanded[k];
         const isReg=g.tipo==="registrado";
-        const bc=brandColor(g.marca);
+        const bc=brandText(g.marca); const bm=brandMain(g.marca); const bo=brandOnText(g.marca);
         return <div key={k}>
-          <div onClick={()=>toggleGroup(k)} style={{background:"#1e293b",borderRadius:10,padding:"10px 14px",marginBottom:6,display:"flex",justifyContent:"space-between",alignItems:"center",cursor:"pointer",userSelect:"none",border:"1px solid "+bc+"33"}}>
+          <div onClick={()=>toggleGroup(k)} style={{borderRadius:10,padding:"10px 14px",marginBottom:6,display:"flex",justifyContent:"space-between",alignItems:"center",cursor:"pointer",userSelect:"none",border:"1.5px solid "+bm,background:"linear-gradient(90deg,"+bm+"cc,"+bm+"55)"}}>
             <div style={{display:"flex",alignItems:"center",gap:8,flexWrap:"wrap",flex:1,minWidth:0}}>
-              <span style={{width:8,height:8,borderRadius:99,background:bc,flexShrink:0}}></span>
-              <span style={{color:bc,fontWeight:700,fontSize:15}}>{g.marca} {g.modelo}</span>
-              {g.almacenamiento&&<span style={{background:"rgba(255,255,255,0.08)",color:C.muted,padding:"2px 8px",borderRadius:6,fontSize:11}}>{g.almacenamiento}</span>}
-              {g.ram&&<span style={{background:C.purpleDim,color:C.purple,padding:"2px 8px",borderRadius:6,fontSize:11}}>{g.ram}</span>}
+              <span style={{width:10,height:10,borderRadius:99,background:bo,flexShrink:0}}></span>
+              <span style={{color:bo,fontWeight:800,fontSize:15}}>{g.marca} {g.modelo}</span>
+              {g.almacenamiento&&<span style={{background:"rgba(0,0,0,0.38)",color:"#fff",padding:"2px 8px",borderRadius:6,fontSize:11,fontWeight:700}}>{g.almacenamiento}</span>}
+              {g.ram&&<span style={{background:"rgba(0,0,0,0.38)",color:"#fff",padding:"2px 8px",borderRadius:6,fontSize:11,fontWeight:700}}>{g.ram}</span>}
               <span style={badge(isReg?"registrado":"libre")}>{isReg?"✅ REG":"📱 LIBRE"}</span>
             </div>
             <div style={{display:"flex",alignItems:"center",gap:8,flexShrink:0}}>
-              <span style={{background:"rgba(255,255,255,0.08)",color:C.text,padding:"3px 10px",borderRadius:99,fontSize:12,fontWeight:700}}>{fs==="todos"?disp+"/"+total:itemsFs.length}</span>
-              <span style={{fontSize:12,color:C.muted,transition:"transform 0.15s",display:"inline-block",transform:isOpen?"rotate(90deg)":"rotate(0deg)"}}>▶</span>
+              <span style={{background:"rgba(0,0,0,0.38)",color:"#fff",padding:"3px 10px",borderRadius:99,fontSize:12,fontWeight:700}}>{fs==="todos"?disp+"/"+total:itemsFs.length}</span>
+              <span style={{fontSize:12,color:bo,transition:"transform 0.15s",display:"inline-block",transform:isOpen?"rotate(90deg)":"rotate(0deg)"}}>▶</span>
             </div>
           </div>
           {isOpen&&<div className="pc-cards">{itemsFs.map(p=><PhoneCard key={p.id} p={p}/>)}</div>}
@@ -959,6 +1245,21 @@ function Entregas({user}){
   }
   const E={inv_id:"",dist_id:"",marca:"",modelo:"",imei:"",almacenamiento:"",precio:"",pagado:"0",metodo:"transferencia",notas:""};
   const [form,setForm]=useState(E); const ff=k=>v=>setForm(p=>({...p,[k]:v}));
+  const [ubicMap,setUbicMap]=useState({});
+  useEffect(()=>{
+    const ids=list.map(d=>d.inventario_id).filter(x=>x&&!(x in ubicMap));
+    if(!ids.length)return;
+    let vivo=true;
+    (async()=>{
+      const nuevo={};
+      for(let i=0;i<ids.length;i+=80){
+        try{const r=await api.get("inventario","?id=in.("+ids.slice(i,i+80).join(",")+")&select=id,ubicacion");r.forEach(x=>{nuevo[x.id]=x.ubicacion||"";});}catch(e){}
+      }
+      ids.forEach(x=>{if(!(x in nuevo))nuevo[x]="";});
+      if(vivo)setUbicMap(m=>({...m,...nuevo}));
+    })();
+    return()=>{vivo=false;};
+  },[list]);
   async function load(){setLoading(true);try{const [d,r,i]=await Promise.all([getAll("entregas","?or=(fecha_entrega.gte."+haceDias(60)+",estado_pago.neq.pagado)&order=created_at.desc"),api.get("revendedores","?order=nombre.asc"),getAll("inventario","?estado=eq.disponible&eliminado=eq.false&order=marca.asc"+invSel(user))]);setList(d);setDist(r);setInv(i);}catch(e){setToast({t:"error",m:"Error"});}setLoading(false);}
   useEffect(()=>{load();},[]);
 
@@ -966,7 +1267,7 @@ function Entregas({user}){
     const imei=Array.isArray(imeiOrArr)?imeiOrArr[0]:imeiOrArr;
     setShowQR(false);
     const found=inv.find(p=>p.imei===imei||p.imei2===imei);
-    if(found){setForm(p=>({...p,inv_id:found.id,marca:found.marca||"",modelo:found.modelo||"",imei:found.imei||imei,almacenamiento:found.almacenamiento||"",precio:(found.precio_mayorista>0?found.precio_mayorista:found.precio)||""}));if(!show)setShow(true);setToast({t:"ok",m:"✅ "+found.marca+" "+found.modelo+" cargado"});}
+    if(found){setForm(p=>({...p,inv_id:found.id,ubic:found.ubicacion||"",marca:found.marca||"",modelo:found.modelo||"",imei:found.imei||imei,almacenamiento:found.almacenamiento||"",precio:(found.precio_mayorista>0?found.precio_mayorista:found.precio)||""}));if(!show)setShow(true);setToast({t:"ok",m:"✅ "+found.marca+" "+found.modelo+" cargado"});}
     else{ff("imei")(imei);setToast({t:"ok",m:"IMEI escaneado: "+imei});}
   }
 
@@ -1086,10 +1387,11 @@ function Entregas({user}){
       </div>
       <div style={{marginBottom:12}}>
         <label style={LS}>Del inventario (opcional)</label>
-        <select style={{...IS,appearance:"none"}} value={form.inv_id} onChange={e=>{const ph=inv.find(p=>p.id===e.target.value);if(ph)setForm(p=>({...p,inv_id:e.target.value,marca:ph.marca||"",modelo:ph.modelo||"",imei:ph.imei||"",almacenamiento:ph.almacenamiento||"",precio:(ph.precio_mayorista>0?ph.precio_mayorista:ph.precio)||""}));else ff("inv_id")("");}}>
+        <select style={{...IS,appearance:"none"}} value={form.inv_id} onChange={e=>{const ph=inv.find(p=>p.id===e.target.value);if(ph)setForm(p=>({...p,inv_id:e.target.value,ubic:ph.ubicacion||"",marca:ph.marca||"",modelo:ph.modelo||"",imei:ph.imei||"",almacenamiento:ph.almacenamiento||"",precio:(ph.precio_mayorista>0?ph.precio_mayorista:ph.precio)||""}));else setForm(p=>({...p,inv_id:"",ubic:""}));}}>
           <option value="">— Manual —</option>
-          {inv.map(p=><option key={p.id} value={p.id}>{p.marca} {p.modelo} {p.almacenamiento} — IMEI: {p.imei||"sin IMEI"}{p.imei2?" / IMEI2: "+p.imei2:""}</option>)}
+          {inv.map(p=><option key={p.id} value={p.id}>{p.marca} {p.modelo} {p.almacenamiento} — IMEI: {p.imei||"sin IMEI"}{p.imei2?" / IMEI2: "+p.imei2:""}{p.ubicacion?" — 📍 "+p.ubicacion:""}</option>)}
         </select>
+        {form.inv_id&&(()=>{const u=form.ubic||(inv.find(x=>x.id===form.inv_id)||{}).ubicacion;return u?<div style={{marginTop:8,padding:"8px 12px",background:C.blueDim,border:"1px solid "+C.blue,borderRadius:10,color:C.blue,fontWeight:700,fontSize:14}}>📍 Sale de: {u} (se descuenta de ahí)</div>:null;})()}
       </div>
       <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12,marginBottom:12}}>
         <Field label="Modelo ★" value={form.modelo} onChange={ff("modelo")} placeholder="iPhone 17 Pro"/>
@@ -1132,6 +1434,7 @@ function Entregas({user}){
         </div>
         <div style={{fontWeight:600,fontSize:15,marginBottom:4}}>{d.marca} {d.modelo} {d.almacenamiento}</div>
         {d.imei&&<div style={{fontFamily:"monospace",color:C.blue,fontSize:13,marginBottom:8}}>IMEI: {d.imei}</div>}
+        {d.inventario_id&&ubicMap[d.inventario_id]&&<div style={{color:C.amber,fontSize:13,fontWeight:700,marginBottom:8}}>📍 Salió de: {ubicMap[d.inventario_id]}</div>}
         <div style={{display:"flex",justifyContent:"space-between",marginBottom:falta>0?10:0}}>
           <span style={{color:C.green,fontWeight:900,fontSize:19}}>S/.{(d.precio||0).toLocaleString()}</span>
           <span style={{color:C.muted,fontSize:13}}>Abonado: S/.{(d.pagado||0).toLocaleString()}</span>
@@ -1163,6 +1466,51 @@ function Entregas({user}){
 }
 
 // ─── VENTAS ────────────────────────────────────────────────────────────────
+// Selector de accesorios del inventario para una venta (buscar por nombre o escanear el código de barras)
+function AccPicker({user,tienda,onPick,onClose}){
+  const [lista,setLista]=useState([]); const [loading,setLoading]=useState(true); const [q,setQ]=useState(""); const [scan,setScan]=useState(false); const [err,setErr]=useState("");
+  useEffect(()=>{(async()=>{
+    try{setLista(await getAll("accesorios","?eliminado=eq.false&cantidad=gt.0&order=nombre.asc"+accSel(user)));}
+    catch(e){setErr("No se pudo cargar el inventario de accesorios.");}
+    setLoading(false);
+  })();},[]);
+  function porCodigo(code){
+    const c=lista.filter(a=>a.codigo_barras===code);
+    if(!c.length){setErr("Ese código no está en el inventario de accesorios (o no hay stock). Podés agregarlo manual abajo.");return;}
+    onPick(c.find(a=>a.ubicacion===tienda)||c[0]);
+  }
+  const t=q.trim().toLowerCase();
+  const filtradas=lista.filter(a=>!t||[a.nombre,a.marca,a.codigo_barras,a.categoria,a.ubicacion].some(x=>(x||"").toString().toLowerCase().includes(t)))
+    .sort((a,b)=>((a.ubicacion===tienda?0:1)-(b.ubicacion===tienda?0:1))||(a.nombre||"").localeCompare(b.nombre||""));
+  return <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.85)",zIndex:9000,display:"flex",alignItems:"flex-end"}} onClick={onClose}>
+    {scan&&<BarcodeScanner onScan={v=>{setScan(false);porCodigo(v);}} onClose={()=>setScan(false)}/>}
+    <div className="sheet" style={{width:"100%",background:C.surface,borderRadius:"24px 24px 0 0",padding:20,maxHeight:"88vh",overflowY:"auto"}} onClick={e=>e.stopPropagation()}>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:12}}>
+        <span style={{color:C.text,fontWeight:800,fontSize:18}}>🎧 Accesorios del inventario</span>
+        <button onClick={onClose} style={{background:"none",border:"none",color:C.muted,cursor:"pointer",fontSize:20}}>✕</button>
+      </div>
+      <div style={{display:"flex",gap:8,marginBottom:10}}>
+        <input style={{...IS,flex:1}} placeholder="🔍 Nombre, marca o código..." value={q} onChange={e=>{setQ(e.target.value);setErr("");}}/>
+        <button onClick={()=>setScan(true)} style={{background:C.blueDim,border:"2px solid "+C.blue,borderRadius:12,padding:"0 16px",cursor:"pointer",fontSize:20,color:C.blue}}>⬛</button>
+      </div>
+      {err&&<div style={{color:C.amber,fontSize:13,marginBottom:10}}>⚠️ {err}</div>}
+      {loading?<div style={{textAlign:"center",color:C.muted,padding:20}}>Cargando...</div>
+      :filtradas.length===0?<div style={{textAlign:"center",color:C.muted,padding:20}}>No hay accesorios con stock{t?" para esa búsqueda":""}.</div>
+      :filtradas.map(a=>{const bt=brandText(a.marca);return <div key={a.id} onClick={()=>onPick(a)} style={{...KS,padding:12,marginBottom:8,cursor:"pointer",borderLeft:"4px solid "+bt,display:"flex",justifyContent:"space-between",alignItems:"center",gap:10}}>
+        <div style={{minWidth:0}}>
+          <div style={{color:C.text,fontWeight:700,fontSize:15}}>{a.nombre}</div>
+          <div style={{display:"flex",gap:8,flexWrap:"wrap",alignItems:"center",marginTop:4}}>
+            {a.marca&&<span style={{color:bt,fontSize:12,fontWeight:800}}>{a.marca}</span>}
+            <span style={{color:a.ubicacion===tienda?C.green:C.amber,fontSize:12,fontWeight:700}}>📍 {a.ubicacion||"—"}</span>
+            <span style={{color:C.muted,fontSize:12}}>stock {a.cantidad}</span>
+          </div>
+        </div>
+        <div style={{color:C.green,fontWeight:900,fontSize:17,flexShrink:0}}>S/.{a.precio||0}</div>
+      </div>;})}
+    </div>
+  </div>;
+}
+
 function Ventas({user}){
   const [sales,setSales]=useState([]); const [inv,setInv]=useState([]);
   const [loading,setLoading]=useState(true); const [show,setShow]=useState(false); const [saving,setSaving]=useState(false);
@@ -1173,7 +1521,25 @@ function Ventas({user}){
   const [vendedores,setVendedores]=useState([]);
   const E={inv_id:"",imei:"",modelo:"",tienda:tiendaDef,vendedor:"_",fecha:fechaHoyPeru(),hora:"",cliente:"",precio:"",efectivo:"",yape:"",transferencia:"",tarjeta:"",notas:"",accesorios:{}};
   const [form,setForm]=useState(E); const ff=k=>v=>setForm(p=>({...p,[k]:v}));
+  const [detUbic,setDetUbic]=useState("");
+  useEffect(()=>{
+    setDetUbic("");
+    if(!detail||!detail.inventario_id)return;
+    let vivo=true;
+    api.get("inventario","?id=eq."+detail.inventario_id+"&select=ubicacion").then(r=>{if(vivo&&r&&r[0])setDetUbic(r[0].ubicacion||"");}).catch(()=>{});
+    return()=>{vivo=false;};
+  },[detail&&detail.id]);
   const [accPrecios,setAccPrecios]=useState({});
+  const [accInv,setAccInv]=useState([]); const [showAccPick,setShowAccPick]=useState(false);
+  const accInvTotal=accInv.reduce((t,l)=>t+(l.cant||0)*(+l.precio||0),0);
+  function agregarAccInv(a){
+    setShowAccPick(false);
+    setAccInv(l=>{
+      const i=l.findIndex(x=>x.id===a.id);
+      if(i>=0){return l.map((x,j)=>j===i?{...x,cant:Math.min(x.stock,x.cant+1)}:x);}
+      return [...l,{id:a.id,nombre:a.nombre,ubic:a.ubicacion||"",stock:a.cantidad||0,cant:1,precio:a.precio||0}];
+    });
+  }
   const [fechaFiltro,setFechaFiltro]=useState(fechaHoyPeru());
   const [verTodas,setVerTodas]=useState(false);
   const [editSale,setEditSale]=useState(null);
@@ -1202,11 +1568,34 @@ function Ventas({user}){
   }
   useEffect(()=>{load();},[]);
 
-  function handleQR(imeiOrArr){const imei=Array.isArray(imeiOrArr)?imeiOrArr[0]:imeiOrArr;setShowQR(false);const found=inv.find(p=>p.imei===imei||p.imei2===imei);if(found){setForm(p=>({...p,inv_id:found.id,modelo:found.marca+" "+found.modelo,imei:found.imei||imei,precio:found.precio}));setShow(true);setToast({t:"ok",m:"✅ "+found.marca+" "+found.modelo});}else{setToast({t:"error",m:"IMEI no encontrado"});}}
+  // Al pegar o tipear un IMEI de 15 dígitos, se busca el teléfono y se llenan modelo y precio solos
+  // (igual que con el escáner). Mira imei e imei2, y avisa si ya está vendido o entregado.
+  function onImeiVenta(v){
+    setForm(p=>{const ok=p.inv_id&&inv.find(x=>x.id===p.inv_id&&(x.imei===v||x.imei2===v));return {...p,imei:v,inv_id:ok?p.inv_id:"",ubic:ok?p.ubic:""};});
+    const val=(v||"").trim();
+    if(canWrite&&/^\d{15}$/.test(val))buscarImeiVenta(val);
+  }
+  async function buscarImeiVenta(val){
+    let f=inv.find(p=>p.imei===val||p.imei2===val);
+    if(!f){
+      try{
+        const r=await api.get("inventario","?or=(imei.eq."+val+",imei2.eq."+val+")&eliminado=eq.false&limit=1"+invSel(user));
+        if(r.length>0)f=r[0];
+      }catch(e){setToast({t:"error",m:"No se pudo buscar el IMEI (revisá la conexión)"});return;}
+    }
+    if(!f){setToast({t:"error",m:"IMEI no encontrado en el inventario"});return;}
+    if(f.estado==="vendido"){setToast({t:"error",m:"⛔ Ese IMEI ya fue VENDIDO"});return;}
+    if(f.estado==="entregado"){setToast({t:"error",m:"⛔ Ese IMEI ya fue ENTREGADO a un distribuidor"});return;}
+    setForm(p=>({...p,inv_id:f.id,ubic:f.ubicacion||"",modelo:f.marca+" "+f.modelo,imei:f.imei||val,precio:f.precio}));
+    setToast({t:"ok",m:"✅ "+f.marca+" "+f.modelo+" listo para vender"});
+  }
+  function handleQR(imeiOrArr){const imei=Array.isArray(imeiOrArr)?imeiOrArr[0]:imeiOrArr;setShowQR(false);const found=inv.find(p=>p.imei===imei||p.imei2===imei);if(found){setForm(p=>({...p,inv_id:found.id,ubic:found.ubicacion||"",modelo:found.marca+" "+found.modelo,imei:found.imei||imei,precio:found.precio}));setShow(true);setToast({t:"ok",m:"✅ "+found.marca+" "+found.modelo});}else{setToast({t:"error",m:"IMEI no encontrado"});}}
 
   async function submit(){
-    if(!form.modelo.trim()){setToast({t:"error",m:"El Modelo es obligatorio"});return;}
-    const precio=+form.precio;if(precio<=0){setToast({t:"error",m:"Ingresá un precio válido"});return;}
+    const hayAccInv=accInv.length>0;
+    const modeloFinal=form.modelo.trim()||(hayAccInv?accInv.map(l=>l.nombre).join(", ").slice(0,90):"");
+    if(!modeloFinal){setToast({t:"error",m:"El Modelo es obligatorio"});return;}
+    const precio=+form.precio||0;if(precio<=0&&!hayAccInv){setToast({t:"error",m:"Ingresá un precio válido"});return;}
     setSaving(true);
     try{
       // Revisión en vivo: si el teléfono ya no está disponible (otro trabajador
@@ -1218,26 +1607,48 @@ function Ventas({user}){
           setSaving(false);return;
         }
       }
+      // Accesorios del inventario: revisión en vivo del stock antes de vender
+      const frescos={};
+      if(hayAccInv){
+        const rr=await api.get("accesorios","?id=in.("+accInv.map(l=>l.id).join(",")+")&select=id,cantidad");
+        rr.forEach(x=>{frescos[x.id]=x;});
+        for(const l of accInv){
+          const f=frescos[l.id];
+          if(!f||(f.cantidad||0)<l.cant){setToast({t:"error",m:"⚠️ No alcanza el stock de "+l.nombre+" (hay "+(f?f.cantidad:0)+")"});setSaving(false);return;}
+        }
+      }
       const ef=+(form.efectivo||0),yp=+(form.yape||0),tr=+(form.transferencia||0),tj=+(form.tarjeta||0);
-      const accTotal=Object.entries(accPrecios).reduce((a,[k,v])=>form.accesorios[k]?a+(+v||0):a,0);
+      const accTotal=Object.entries(accPrecios).reduce((a,[k,v])=>form.accesorios[k]?a+(+v||0):a,0)+accInvTotal;
       const totalConAcc=precio+accTotal;
       const paid=Math.min(ef+yp+tr+tj,totalConAcc);
       const ps=paid>=totalConAcc?"pagado":paid>0?"parcial":"pendiente";
       const metodo=[ef>0?"Efectivo":"",yp>0?"Yape":"",tr>0?"Transferencia":"",tj>0?"Tarjeta":""].filter(Boolean).join(" + ")||"Efectivo";
       const accList=Object.keys(form.accesorios).filter(k=>form.accesorios[k]).map(k=>{const p=accPrecios[k]||0;return k+(p>0?" (S/."+p+")":"");}).join(", ");
-      const notasFinal=[form.notas,accList?"Accesorios: "+accList:""].filter(Boolean).join(" | ");
+      const accInvTxt=hayAccInv?"🎧 "+accInv.map(l=>l.nombre+" x"+l.cant+" (S/."+(l.cant*(+l.precio||0))+")").join(", "):"";
+      const notasFinal=[form.notas,accList?"Accesorios: "+accList:"",accInvTxt].filter(Boolean).join(" | ");
       const diaV=(canBackdate&&form.fecha)?form.fecha:fechaHoyPeru();
       const horaV=(canBackdate&&form.hora)?form.hora:horaNowPeru();
       const vend=(canBackdate&&form.vendedor&&form.vendedor!=="_")?form.vendedor:user.nombre;
-      const baseV={inventario_id:form.inv_id||null,imei:form.imei,modelo:form.modelo,tienda:form.tienda,cliente:form.cliente,precio_venta:totalConAcc,pagado:paid,estado_pago:ps,metodo_pago:metodo,pago_efectivo:ef,pago_yape:yp,pago_transferencia:tr,pago_tarjeta:tj,fecha:diaV,notas:notasFinal,empleado:vend};
-      try{await api.post("ventas",{...baseV,hora_venta:horaV,registrado_por:user.nombre});}
-      catch(e1){await api.post("ventas",baseV);}
+      const baseV={inventario_id:form.inv_id||null,imei:form.imei,modelo:modeloFinal,tienda:form.tienda,cliente:form.cliente,precio_venta:totalConAcc,pagado:paid,estado_pago:ps,metodo_pago:metodo,pago_efectivo:ef,pago_yape:yp,pago_transferencia:tr,pago_tarjeta:tj,fecha:diaV,notas:notasFinal,empleado:vend};
+      let ventaRow=null;
+      try{ventaRow=(await api.post("ventas",{...baseV,hora_venta:horaV,registrado_por:user.nombre}))[0];}
+      catch(e1){ventaRow=(await api.post("ventas",baseV))[0];}
+      let avisoAcc="";
+      if(hayAccInv){
+        for(const l of accInv){
+          try{await api.patch("accesorios",l.id,{cantidad:Math.max(0,(frescos[l.id].cantidad||0)-l.cant),updated_at:new Date().toISOString()});}
+          catch(e){avisoAcc="No se pudo descontar el stock de "+l.nombre+" — corregilo en Accesorios";}
+          try{await api.post("ventas_accesorios",{venta_id:ventaRow&&ventaRow.id,accesorio_id:l.id,nombre:l.nombre,cantidad:l.cant,precio:+l.precio||0,ubicacion:l.ubic||""});}
+          catch(e){avisoAcc=avisoAcc||"Venta guardada, pero falta el SQL de ventas_accesorios (al anular no se devolverá el stock)";}
+        }
+        try{await api.post("auditoria",{usuario:user.nombre,accion:"Vendió accesorios",tabla:"accesorios",detalle:accInv.map(l=>l.nombre+" x"+l.cant).join(", ")+" ("+form.tienda+")"});}catch(e){}
+      }
       if(form.inv_id){
         const fvIso=new Date(diaV+"T"+horaV+":00-05:00").toISOString();
         try{await api.patch("inventario",form.inv_id,{estado:"vendido",fecha_venta:fvIso,vendido_por:vend,tienda_venta:form.tienda});}
         catch(e2){await api.patch("inventario",form.inv_id,{estado:"vendido",fecha_venta:fvIso});}
       }
-      setToast({t:"ok",m:"Venta registrada"});setForm(E);setAccPrecios({});setShow(false);load();
+      setToast(avisoAcc?{t:"error",m:avisoAcc}:{t:"ok",m:"Venta registrada"});setForm(E);setAccPrecios({});setAccInv([]);setShow(false);load();
     }catch(e){setToast({t:"error",m:"Error: "+e.message});}
     setSaving(false);
   }
@@ -1268,7 +1679,7 @@ function Ventas({user}){
     }catch(e){setToast({t:"error",m:"Error: "+e.message});}
   }
   async function anularVenta(s){
-    if(!confirm("¿Anular esta venta? El teléfono volverá al inventario."))return;
+    if(!confirm("¿Anular esta venta? El teléfono (y los accesorios del inventario) volverán al stock."))return;
     await api.patch("ventas",s.id,{estado_pago:"anulado"});
     try{
       if(s.inventario_id){
@@ -1279,6 +1690,15 @@ function Ventas({user}){
         const encI=encodeURIComponent(s.imei);
         const found=await api.get("inventario","?or=(imei.eq."+encI+",imei2.eq."+encI+")");
         if(found&&found[0])await api.patch("inventario",found[0].id,{estado:"disponible",fecha_venta:null});
+      }
+    }catch(e){}
+    // Accesorios del inventario vendidos en esta venta: devolver el stock (una sola vez)
+    try{
+      const lineas=await api.get("ventas_accesorios","?venta_id=eq."+s.id);
+      for(const l of lineas){
+        const cur=await api.get("accesorios","?id=eq."+l.accesorio_id+"&select=id,cantidad");
+        if(cur&&cur[0])await api.patch("accesorios",l.accesorio_id,{cantidad:(cur[0].cantidad||0)+(l.cantidad||0),updated_at:new Date().toISOString()});
+        await api.del("ventas_accesorios",l.id);
       }
     }catch(e){}
     setDetail(null);load();
@@ -1299,7 +1719,7 @@ function Ventas({user}){
           <span style={{color:C.text,fontWeight:800,fontSize:18}}>{detail.modelo}</span>
           <button onClick={()=>setDetail(null)} style={{background:"none",border:"none",color:C.muted,cursor:"pointer",fontSize:20}}>✕</button>
         </div>
-        {[["👤 Cliente",detail.cliente||"Sin cliente"],["🏪 Tienda",detail.tienda||""],["👤 Vendedor",detail.empleado||""],["📅 Fecha",(detail.fecha||"")+(horaDe(detail)?"  🕐 "+horaDe(detail):"")],["📱 IMEI",detail.imei||"—"]].map(([l,v])=><div key={l} style={{display:"flex",justifyContent:"space-between",padding:"8px 0",borderBottom:"1px solid "+C.border}}><span style={{color:C.muted,fontSize:14}}>{l}</span><span style={{color:C.text,fontWeight:600,fontSize:14}}>{v}</span></div>)}
+        {[["👤 Cliente",detail.cliente||"Sin cliente"],["🏪 Tienda",detail.tienda||""],["👤 Vendedor",detail.empleado||""],["📅 Fecha",(detail.fecha||"")+(horaDe(detail)?"  🕐 "+horaDe(detail):"")],["📱 IMEI",detail.imei||"—"]].concat(detUbic?[["📍 Salió de",detUbic]]:[]).map(([l,v])=><div key={l} style={{display:"flex",justifyContent:"space-between",padding:"8px 0",borderBottom:"1px solid "+C.border}}><span style={{color:C.muted,fontSize:14}}>{l}</span><span style={{color:C.text,fontWeight:600,fontSize:14}}>{v}</span></div>)}
         <div style={{height:8}}/>
         {[["💰 Total","S/."+(detail.precio_venta||0),C.blue],["✅ Cobrado","S/."+(detail.pagado||0),C.green],detail.precio_venta>detail.pagado&&["⏳ Pendiente","S/."+((detail.precio_venta||0)-(detail.pagado||0)),C.red]].filter(Boolean).map(([l,v,c])=><div key={l} style={{display:"flex",justifyContent:"space-between",padding:"8px 0",borderBottom:"1px solid "+C.border}}><span style={{color:C.muted,fontSize:14}}>{l}</span><span style={{color:c,fontWeight:700,fontSize:15}}>{v}</span></div>)}
         {(detail.pago_efectivo>0||detail.pago_yape>0||detail.pago_transferencia>0||detail.pago_tarjeta>0)&&<div style={{marginTop:8}}>
@@ -1364,7 +1784,7 @@ function Ventas({user}){
       </div>
       <div style={{display:"flex",gap:8}}>
         {canWrite&&<><button onClick={()=>setShowQR(true)} style={{background:C.blueDim,border:"2px solid "+C.blue,borderRadius:12,padding:"10px 14px",cursor:"pointer",fontSize:18,color:C.blue}}>⬛</button>
-        <Btn onClick={()=>{setShow(!show);setForm(E);setAccPrecios({});}} small>{show?"✕":"+ Nueva"}</Btn></>}
+        <Btn onClick={()=>{setShow(!show);setForm(E);setAccPrecios({});setAccInv([]);}} small>{show?"✕":"+ Nueva"}</Btn></>}
       </div>
     </div>
     <div style={{...KS,marginBottom:16,display:"flex",alignItems:"center",gap:12,flexWrap:"wrap"}}>
@@ -1382,10 +1802,11 @@ function Ventas({user}){
       <div style={{color:C.green,fontWeight:800,fontSize:17,marginBottom:14}}>💰 Nueva Venta</div>
       <div style={{marginBottom:12}}>
         <label style={LS}>Del inventario (opcional)</label>
-        <select style={{...IS,appearance:"none"}} value={form.inv_id} onChange={e=>{const ph=inv.find(p=>p.id===e.target.value);if(ph)setForm(p=>({...p,inv_id:e.target.value,modelo:ph.marca+" "+ph.modelo,imei:ph.imei||"",precio:ph.precio}));else ff("inv_id")("");}}>
+        <select style={{...IS,appearance:"none"}} value={form.inv_id} onChange={e=>{const ph=inv.find(p=>p.id===e.target.value);if(ph)setForm(p=>({...p,inv_id:e.target.value,ubic:ph.ubicacion||"",modelo:ph.marca+" "+ph.modelo,imei:ph.imei||"",precio:ph.precio}));else setForm(p=>({...p,inv_id:"",ubic:""}));}}>
           <option value="">— Manual —</option>
-          {inv.map(p=><option key={p.id} value={p.id}>{p.marca} {p.modelo} {p.almacenamiento} — IMEI: {p.imei||"sin IMEI"}{p.imei2?" / IMEI2: "+p.imei2:""}</option>)}
+          {inv.map(p=><option key={p.id} value={p.id}>{p.marca} {p.modelo} {p.almacenamiento} — IMEI: {p.imei||"sin IMEI"}{p.imei2?" / IMEI2: "+p.imei2:""}{p.ubicacion?" — 📍 "+p.ubicacion:""}</option>)}
         </select>
+        {form.inv_id&&(()=>{const u=form.ubic||(inv.find(x=>x.id===form.inv_id)||{}).ubicacion;return u?<div style={{marginTop:8,padding:"8px 12px",background:C.blueDim,border:"1px solid "+C.blue,borderRadius:10,color:C.blue,fontWeight:700,fontSize:14}}>📍 Sale de: {u} (se descuenta de ahí)</div>:null;})()}
       </div>
       <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12,marginBottom:12}}>
         <Field label="Tienda" value={form.tienda} onChange={ff("tienda")} options={TIENDAS_EMP}/>
@@ -1393,12 +1814,31 @@ function Ventas({user}){
         {canBackdate&&<div><label style={LS}>Fecha de la venta</label><input style={IS} type="date" value={form.fecha} max={fechaHoyPeru()} onChange={e=>ff("fecha")(e.target.value)}/></div>}
         {canBackdate&&<div><label style={LS}>Hora (vacío = ahora)</label><input style={IS} type="time" value={form.hora} onChange={e=>ff("hora")(e.target.value)}/></div>}
         <Field label="Modelo ★" value={form.modelo} onChange={ff("modelo")} placeholder="iPhone 17 Pro"/>
-        <div><label style={LS}>IMEI</label><ImeiInput value={form.imei} onChange={ff("imei")}/></div>
+        <div><label style={LS}>IMEI</label><ImeiInput value={form.imei} onChange={onImeiVenta}/></div>
         <Field label="Cliente" value={form.cliente} onChange={ff("cliente")} placeholder="Nombre"/>
         <Field label="Precio (S/.) ★" value={form.precio} onChange={ff("precio")} type="number"/>
       </div>
+      {showAccPick&&<AccPicker user={user} tienda={form.tienda} onPick={agregarAccInv} onClose={()=>setShowAccPick(false)}/>}
+      <div style={{marginBottom:12,background:"rgba(56,189,248,0.06)",border:"1px solid rgba(56,189,248,0.25)",borderRadius:12,padding:14}}>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:accInv.length?10:0}}>
+          <div style={{color:C.blue,fontSize:11,fontWeight:700,letterSpacing:1}}>🎧 ACCESORIOS DE NUESTRO INVENTARIO</div>
+          <Btn onClick={()=>setShowAccPick(true)} small variant="ghost">+ Agregar</Btn>
+        </div>
+        {accInv.map(l=><div key={l.id} style={{display:"flex",alignItems:"center",gap:8,padding:"8px 0",borderTop:"1px solid "+C.border}}>
+          <div style={{flex:1,minWidth:0}}>
+            <div style={{color:C.text,fontSize:14,fontWeight:700}}>{l.nombre}</div>
+            <div style={{color:l.ubic===form.tienda?C.muted:C.amber,fontSize:11}}>📍 {l.ubic||"—"} · stock {l.stock}</div>
+          </div>
+          <button onClick={()=>setAccInv(a=>a.map(x=>x.id===l.id?{...x,cant:Math.max(1,x.cant-1)}:x))} style={{width:30,height:30,borderRadius:8,border:"1px solid "+C.border,background:C.card,color:C.text,cursor:"pointer"}}>−</button>
+          <span style={{color:C.text,fontWeight:800,minWidth:18,textAlign:"center"}}>{l.cant}</span>
+          <button onClick={()=>setAccInv(a=>a.map(x=>x.id===l.id?{...x,cant:Math.min(x.stock,x.cant+1)}:x))} style={{width:30,height:30,borderRadius:8,border:"1px solid "+C.border,background:C.card,color:C.text,cursor:"pointer"}}>+</button>
+          <input style={{...IS,width:80,padding:"8px 8px",fontSize:14}} type="number" value={l.precio} onChange={e=>setAccInv(a=>a.map(x=>x.id===l.id?{...x,precio:e.target.value}:x))}/>
+          <button onClick={()=>setAccInv(a=>a.filter(x=>x.id!==l.id))} style={{background:"none",border:"none",color:C.red,cursor:"pointer",fontSize:18}}>✕</button>
+        </div>)}
+        {accInv.length>0&&<div style={{color:C.muted,fontSize:11,marginTop:6}}>El precio es por unidad. Al guardar la venta se descuenta del stock.</div>}
+      </div>
       <div style={{marginBottom:12}}>
-        <div style={{color:C.muted,fontSize:11,fontWeight:700,letterSpacing:1,marginBottom:10}}>ACCESORIOS VENDIDOS</div>
+        <div style={{color:C.muted,fontSize:11,fontWeight:700,letterSpacing:1,marginBottom:10}}>ACCESORIOS VENDIDOS (de otro lado — precio manual)</div>
         <div style={{display:"flex",flexDirection:"column",gap:8}}>
           {ACCS.map(acc=><div key={acc} style={{display:"flex",alignItems:"center",gap:10}}>
             <input type="checkbox" checked={!!form.accesorios[acc]} onChange={e=>setForm(p=>({...p,accesorios:{...p.accesorios,[acc]:e.target.checked}}))} style={{width:18,height:18,cursor:"pointer"}}/>
@@ -1407,7 +1847,7 @@ function Ventas({user}){
           </div>)}
         </div>
       </div>
-      {(()=>{const accTotal=ACCS.reduce((a,acc)=>a+(form.accesorios[acc]?Number(accPrecios[acc]||0):0),0);const precioNum=Number(form.precio||0);const totalConAcc=precioNum+accTotal;return(
+      {(()=>{const accTotal=ACCS.reduce((a,acc)=>a+(form.accesorios[acc]?Number(accPrecios[acc]||0):0),0)+accInvTotal;const precioNum=Number(form.precio||0);const totalConAcc=precioNum+accTotal;return(
         <div style={{background:"rgba(74,222,128,0.12)",border:"1.5px solid "+C.green,borderRadius:12,padding:"12px 16px",marginBottom:12,display:"flex",justifyContent:"space-between",alignItems:"center"}}>
           <div>
             <div style={{color:C.muted,fontSize:11,fontWeight:700,letterSpacing:1}}>TOTAL A COBRAR</div>
@@ -1424,7 +1864,7 @@ function Ventas({user}){
           <div><label style={{...LS,color:C.blue}}>🏦 Transf.</label><input style={IS} type="number" value={form.transferencia} placeholder="S/." onChange={e=>ff("transferencia")(e.target.value)}/></div>
           <div><label style={{...LS,color:C.amber}}>💳 Tarjeta</label><input style={IS} type="number" value={form.tarjeta} placeholder="S/." onChange={e=>ff("tarjeta")(e.target.value)}/></div>
         </div>
-        {(()=>{const accTotal=ACCS.reduce((a,acc)=>a+(form.accesorios[acc]?Number(accPrecios[acc]||0):0),0);const totalConAcc=Number(form.precio||0)+accTotal;const totalRecibido=Number(form.efectivo||0)+Number(form.yape||0)+Number(form.transferencia||0)+Number(form.tarjeta||0);const falta=totalConAcc-totalRecibido;return(
+        {(()=>{const accTotal=ACCS.reduce((a,acc)=>a+(form.accesorios[acc]?Number(accPrecios[acc]||0):0),0)+accInvTotal;const totalConAcc=Number(form.precio||0)+accTotal;const totalRecibido=Number(form.efectivo||0)+Number(form.yape||0)+Number(form.transferencia||0)+Number(form.tarjeta||0);const falta=totalConAcc-totalRecibido;return(
           <div style={{marginTop:10,padding:"8px 12px",background:"rgba(74,222,128,0.1)",borderRadius:8}}>
             <div style={{display:"flex",justifyContent:"space-between"}}>
               <span style={{color:C.muted,fontSize:13}}>Total recibido:</span>
@@ -1440,7 +1880,7 @@ function Ventas({user}){
       <Field label="Notas" value={form.notas} onChange={ff("notas")} placeholder="Notas..."/>
       <div style={{display:"flex",gap:10,marginTop:14}}>
         <Btn onClick={submit} full disabled={saving} variant="success">{saving?"⏳ Guardando...":"✓ Registrar venta"}</Btn>
-        <Btn onClick={()=>{setShow(false);setForm(E);setAccPrecios({});}} variant="ghost">✕</Btn>
+        <Btn onClick={()=>{setShow(false);setForm(E);setAccPrecios({});setAccInv([]);}} variant="ghost">✕</Btn>
       </div>
     </div>}
     <div style={{marginBottom:12,display:"flex",gap:8}}>
@@ -1893,6 +2333,7 @@ function App(){
   const allTabs=[
     {id:"dashboard",label:"Inicio",icon:"📊",roles:["admin"]},
     {id:"inventario",label:"Inventario",icon:"📦",roles:["admin","encargado","consulta","almacen","tienda","empleado"]},
+    {id:"accesorios",label:"Accesorios",icon:"🎧",roles:["admin","encargado","consulta","almacen","tienda","empleado"]},
     {id:"entregas",label:"Entregas",icon:"🚚",roles:["admin","encargado","almacen","empleado"]},
     {id:"ventas",label:"Ventas",icon:"💰",roles:["admin","encargado","consulta","tienda","empleado"]},
     {id:"deudores",label:"Deudores",icon:"🔴",roles:["admin","encargado"]},
@@ -1921,6 +2362,7 @@ function App(){
     <div className="app-content" style={{flex:1,overflow:"hidden",display:"flex",flexDirection:"column"}}>
       {tab==="dashboard"&&<Dashboard user={user}/>}
       {tab==="inventario"&&<Inventario user={user}/>}
+      {tab==="accesorios"&&<Accesorios user={user}/>}
       {tab==="entregas"&&<Entregas user={user}/>}
       {tab==="ventas"&&<Ventas user={user}/>}
       {tab==="deudores"&&<Deudores user={user}/>}
@@ -1928,8 +2370,8 @@ function App(){
       {tab==="caja"&&<CierreCaja user={user}/>}
       {tab==="usuarios"&&<Usuarios/>}
     </div>
-    <div className="app-nav" style={{background:"#0d1424",borderTop:"1px solid rgba(99,179,237,0.15)",display:"flex",flexShrink:0,paddingBottom:"max(14px,env(safe-area-inset-bottom))"}}>
-      {tabs.map(t=><button key={t.id} className={"app-nav-btn"+(tab===t.id?" activo":"")} onClick={()=>setTab(t.id)} style={{flex:1,display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",padding:"12px 4px 8px",background:"none",border:"none",cursor:"pointer",gap:4,minHeight:72,position:"relative"}}>
+    <div className="app-nav" style={{background:"#0d1424",borderTop:"1px solid rgba(99,179,237,0.15)",display:"flex",flexShrink:0,overflowX:"auto",paddingBottom:"max(14px,env(safe-area-inset-bottom))"}}>
+      {tabs.map(t=><button key={t.id} className={"app-nav-btn"+(tab===t.id?" activo":"")} onClick={()=>setTab(t.id)} style={{flex:1,minWidth:64,display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",padding:"12px 4px 8px",background:"none",border:"none",cursor:"pointer",gap:4,minHeight:72,position:"relative"}}>
         {tab===t.id&&<div className="app-nav-underline" style={{position:"absolute",top:0,left:"20%",right:"20%",height:3,borderRadius:"0 0 4px 4px",background:C.blue}}/>}
         <span className="nav-icon" style={{fontSize:tab===t.id?32:26,lineHeight:1}}>{t.icon}</span>
         <span style={{fontSize:11,color:tab===t.id?C.blue:C.muted,fontWeight:tab===t.id?800:500}}>{t.label}</span>
