@@ -256,7 +256,7 @@ const KS={background:C.card,border:"1px solid "+C.border,borderRadius:16,padding
 // Subí este número cada vez que subís un index.html nuevo — se ve chiquito
 // en la esquina de la app (login y header), así siempre podés confirmar de
 // una mirada si el cambio realmente cargó, sin adivinar por la memoria caché.
-const APP_VERSION="v2026.12.22-2";
+const APP_VERSION="v2026.12.22-3";
 const TIENDAS=["Almacén Central","Oficina PS","NM 3","NM A6","NM D5","PD C","PD S"];
 const TIENDAS_EMP=["NM 3","NM A6","NM D5","PD C","PD S"];
 const MARCAS=["Apple","Samsung","Xiaomi","Motorola","Huawei","OnePlus","Google","Sony","Realme","OPPO","Vivo","Nokia","Honor","Tecno","Infinix"];
@@ -655,8 +655,10 @@ function brandMain(marca){
 }
 function hexLum(hex){const n=parseInt(hex.slice(1),16);const r=(n>>16)&255,g=(n>>8)&255,b=n&255;return (0.299*r+0.587*g+0.114*b)/255;}
 function hexMix(hex,amt){const n=parseInt(hex.slice(1),16);const m=c=>Math.round(c+(255-c)*amt).toString(16).padStart(2,"0");return "#"+m((n>>16)&255)+m((n>>8)&255)+m(n&255);}
-function brandOnText(marca){return hexLum(brandMain(marca))>0.6?"#0b1020":"#ffffff";}
-function brandText(marca){const c=brandMain(marca);return hexLum(c)<0.25?hexMix(c,0.6):c;}
+// Misma regla que la app Android (computeLuminance): así los colores se ven igual en PC y en celular.
+function relLum(hex){const n=parseInt(hex.slice(1),16);const f=v=>{v/=255;return v<=0.03928?v/12.92:Math.pow((v+0.055)/1.055,2.4);};return 0.2126*f((n>>16)&255)+0.7152*f((n>>8)&255)+0.0722*f(n&255);}
+function brandOnText(marca){return relLum(brandMain(marca))>0.45?"#0b1020":"#ffffff";}
+function brandText(marca){const c=brandMain(marca);return relLum(c)<0.08?hexMix(c,0.6):c;}
 
 // ─── Accesorios (cargadores, audífonos, cables...) — tabla aparte "accesorios", sin IMEI ───
 const CATS_ACC=["Cargador","Cable","Audífonos","Parlante","Case / Funda","Protector de pantalla","Power bank","Memoria / USB","Otro"];
