@@ -32,22 +32,39 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
 .app-content{flex:1;min-height:0;overflow:hidden;display:flex;flex-direction:column;order:1;}
 .app-nav{order:2;}
 .pc-cards{display:block;}
+.nav-foot,.hdr-date{display:none;}
 @media (min-width:900px){
+  .app-header{padding:0 24px !important;height:60px;background:linear-gradient(90deg,#0d1424,#101a30) !important;}
+  .hdr-date{display:block;color:#94a3b8;font-size:13px;font-weight:600;margin-right:6px;}
+  .hdr-date::first-letter{text-transform:uppercase;}
+  .app-content input[type=date]{max-width:280px;}
+  .hdr-user{display:none !important;}
   .app-body{flex-direction:row;}
-  .app-nav{order:0;width:214px;flex-shrink:0;flex-direction:column !important;border-top:none !important;border-right:1px solid rgba(99,179,237,0.15);padding:14px 10px !important;gap:6px;overflow-y:auto;background:#0d1424;}
-  .app-content{order:1;}
-  .app-content>div{padding:24px 36px !important;}
-  .app-nav-btn{flex:none !important;flex-direction:row !important;justify-content:flex-start !important;min-height:auto !important;padding:13px 16px !important;gap:12px !important;border-radius:12px !important;}
-  .app-nav-btn.activo{background:rgba(56,189,248,0.14) !important;}
-  .app-nav-btn .nav-icon{font-size:20px !important;}
-  .app-nav-btn span:last-child{font-size:14px !important;}
+  .app-nav{order:0;width:244px;flex-shrink:0;flex-direction:column !important;border-top:none !important;border-right:1px solid rgba(99,179,237,0.15);padding:18px 12px 14px !important;gap:4px;overflow-y:auto;background:linear-gradient(180deg,#0d1424,#0a1020) !important;}
+  .app-content{order:1;background:radial-gradient(1200px 500px at 70% -10%,rgba(56,189,248,0.06),transparent);}
+  .app-content>div{padding:26px 40px !important;}
+  .app-nav-btn{flex:none !important;flex-direction:row !important;justify-content:flex-start !important;min-height:auto !important;padding:12px 16px !important;gap:14px !important;border-radius:12px !important;transition:background .12s;}
+  .app-nav-btn:hover{background:rgba(148,163,184,0.09) !important;}
+  .app-nav-btn.activo{background:linear-gradient(90deg,rgba(56,189,248,0.22),rgba(56,189,248,0.06)) !important;box-shadow:inset 3px 0 0 #38bdf8;}
+  .app-nav-btn .nav-icon{font-size:20px !important;width:26px;text-align:center;}
+  .app-nav-btn span:last-child{font-size:14.5px !important;}
   .app-nav-underline{display:none !important;}
-  .pc-cards{display:grid;grid-template-columns:1fr 1fr;gap:10px;}
-  .pc-stats{grid-template-columns:repeat(4,1fr) !important;}
-  .sheet{max-width:680px;margin:0 auto;border-radius:24px !important;}
+  .nav-foot{display:flex;flex-direction:column;gap:10px;margin-top:auto;padding:14px 10px 4px;border-top:1px solid rgba(99,179,237,0.15);}
+  .nav-foot .nf-user{display:flex;align-items:center;gap:10px;}
+  .nav-foot .nf-av{width:38px;height:38px;border-radius:50%;background:linear-gradient(135deg,#38bdf8,#a78bfa);color:#0a0f1e;font-weight:900;font-size:17px;display:flex;align-items:center;justify-content:center;flex-shrink:0;}
+  .pc-cards{display:grid;grid-template-columns:repeat(2,1fr);gap:12px;}
+  .pc-stats{grid-template-columns:repeat(4,1fr) !important;gap:14px !important;}
+  .pc-stats>div{padding-top:16px !important;padding-bottom:16px !important;}
+  .pc-local{display:grid;grid-template-columns:repeat(2,1fr);column-gap:36px;}
+  .sheet{max-width:720px;margin:0 auto;border-radius:24px !important;}
 }
-@media (min-width:1500px){
-  .app-content>div{padding-left:calc((100% - 1300px)/2) !important;padding-right:calc((100% - 1300px)/2) !important;}
+@media (min-width:1300px){
+  .pc-cards{grid-template-columns:repeat(3,1fr);}
+  .pc-local{grid-template-columns:repeat(3,1fr);}
+}
+@media (min-width:1700px){
+  .app-content>div{padding-left:calc((100% - 1500px)/2) !important;padding-right:calc((100% - 1500px)/2) !important;}
+  .pc-cards{grid-template-columns:repeat(4,1fr);}
 }
 </style>
 </head>
@@ -239,7 +256,7 @@ const KS={background:C.card,border:"1px solid "+C.border,borderRadius:16,padding
 // Subí este número cada vez que subís un index.html nuevo — se ve chiquito
 // en la esquina de la app (login y header), así siempre podés confirmar de
 // una mirada si el cambio realmente cargó, sin adivinar por la memoria caché.
-const APP_VERSION="v2026.12.22-1";
+const APP_VERSION="v2026.12.22-2";
 const TIENDAS=["Almacén Central","Oficina PS","NM 3","NM A6","NM D5","PD C","PD S"];
 const TIENDAS_EMP=["NM 3","NM A6","NM D5","PD C","PD S"];
 const MARCAS=["Apple","Samsung","Xiaomi","Motorola","Huawei","OnePlus","Google","Sony","Realme","OPPO","Vivo","Nokia","Honor","Tecno","Infinix"];
@@ -1208,7 +1225,7 @@ function Inventario({user}){
               <span style={{color:bo,fontWeight:800,fontSize:15}}>{g.marca} {g.modelo}</span>
               {g.almacenamiento&&<span style={{background:"rgba(0,0,0,0.38)",color:"#fff",padding:"2px 8px",borderRadius:6,fontSize:11,fontWeight:700}}>{g.almacenamiento}</span>}
               {g.ram&&<span style={{background:"rgba(0,0,0,0.38)",color:"#fff",padding:"2px 8px",borderRadius:6,fontSize:11,fontWeight:700}}>{g.ram}</span>}
-              <span style={badge(isReg?"registrado":"libre")}>{isReg?"✅ REG":"📱 LIBRE"}</span>
+              <span style={{...badge(isReg?"registrado":"libre"),background:"rgba(0,0,0,0.38)",color:isReg?"#86efac":"#7dd3fc"}}>{isReg?"✅ REG":"📱 LIBRE"}</span>
             </div>
             <div style={{display:"flex",alignItems:"center",gap:8,flexShrink:0}}>
               <span style={{background:"rgba(0,0,0,0.38)",color:"#fff",padding:"3px 10px",borderRadius:99,fontSize:12,fontWeight:700}}>{fs==="todos"?disp+"/"+total:itemsFs.length}</span>
@@ -2087,15 +2104,15 @@ function Dashboard({user}){
       <button onClick={load} style={{background:C.card,border:"1px solid "+C.border,borderRadius:10,padding:"8px 14px",color:C.muted,cursor:"pointer"}}>🔄</button>
     </div>
     {loading?<Spin/>:<>
-      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10,marginBottom:14}}>
+      <div className="pc-stats" style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10,marginBottom:14}}>
         {[["📦","Disponible",inv.filter(p=>p.estado==="disponible").length,C.blue],["💰","Cobrado 30 días","S/."+cobV.toLocaleString(),C.green],["🔴","Deuda dist.","S/."+pendE.toLocaleString(),pendE>0?C.red:C.green],["⚠️","Pend. ventas","S/."+pendV.toLocaleString(),pendV>0?C.amber:C.green]].map(([ic,l,v,c])=><div key={l} style={{background:c+"22",border:"1px solid "+c+"44",borderRadius:16,padding:"16px 14px",textAlign:"center"}}><div style={{fontSize:24,marginBottom:4}}>{ic}</div><div style={{fontSize:22,fontWeight:900,color:c}}>{v}</div><div style={{color:c,fontSize:13,fontWeight:600,marginTop:2}}>{l}</div></div>)}
       </div>
       <div style={KS}>
         <div style={{color:C.muted,fontSize:11,fontWeight:700,textTransform:"uppercase",letterSpacing:1,marginBottom:12}}>Stock por local</div>
-        {TIENDAS.map(t=><div key={t} style={{display:"flex",justifyContent:"space-between",padding:"10px 0",borderBottom:"1px solid "+C.border}}>
+        <div className="pc-local">{TIENDAS.map(t=><div key={t} style={{display:"flex",justifyContent:"space-between",padding:"10px 0",borderBottom:"1px solid "+C.border}}>
           <span style={{fontWeight:600,fontSize:15}}>{t}</span>
           <div style={{display:"flex",gap:12}}><span style={{color:C.green,fontSize:14,fontWeight:700}}>{inv.filter(p=>p.ubicacion===t&&p.estado==="disponible").length} disp.</span><span style={{color:C.muted,fontSize:14}}>en stock</span></div>
-        </div>)}
+        </div>)}</div>
       </div>
       {Object.keys(porDist).length>0&&<div style={KS}>
         <div style={{color:C.muted,fontSize:11,fontWeight:700,textTransform:"uppercase",letterSpacing:1,marginBottom:12}}>Deuda por distribuidor</div>
@@ -2352,9 +2369,10 @@ function App(){
         <span style={{color:C.muted,fontSize:9}}>{APP_VERSION}</span>
       </div>
       <div style={{display:"flex",alignItems:"center",gap:8}}>
-        {user.tienda&&<span style={{color:C.muted,fontSize:12}}>{user.tienda}</span>}
-        <span style={{color:C.muted,fontSize:13}}>{user.nombre}</span>
-        <button onClick={logout} style={{background:C.redDim,border:"1px solid rgba(248,113,113,0.3)",borderRadius:8,padding:"6px 12px",color:C.red,cursor:"pointer",fontSize:13,fontWeight:700}}>Salir</button>
+        <span className="hdr-date">{new Date().toLocaleDateString("es-PE",{weekday:"long",day:"numeric",month:"long",year:"numeric",timeZone:"America/Lima"})}</span>
+        {user.tienda&&<span className="hdr-user" style={{color:C.muted,fontSize:12}}>{user.tienda}</span>}
+        <span className="hdr-user" style={{color:C.muted,fontSize:13}}>{user.nombre}</span>
+        <button className="hdr-user" onClick={logout} style={{background:C.redDim,border:"1px solid rgba(248,113,113,0.3)",borderRadius:8,padding:"6px 12px",color:C.red,cursor:"pointer",fontSize:13,fontWeight:700}}>Salir</button>
       </div>
     </div>
     {isAdmin&&<AdminAlertas/>}
@@ -2376,6 +2394,16 @@ function App(){
         <span className="nav-icon" style={{fontSize:tab===t.id?32:26,lineHeight:1}}>{t.icon}</span>
         <span style={{fontSize:11,color:tab===t.id?C.blue:C.muted,fontWeight:tab===t.id?800:500}}>{t.label}</span>
       </button>)}
+      <div className="nav-foot">
+        <div className="nf-user">
+          <div className="nf-av">{(user.nombre||"?").trim().charAt(0).toUpperCase()}</div>
+          <div style={{minWidth:0}}>
+            <div style={{fontWeight:800,fontSize:14,color:"#fff",whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{user.nombre}</div>
+            <div style={{fontSize:11,color:C.muted,textTransform:"capitalize"}}>{user.rol}{user.tienda?" · "+user.tienda:""}</div>
+          </div>
+        </div>
+        <button onClick={logout} style={{background:C.redDim,border:"1px solid rgba(248,113,113,0.3)",borderRadius:10,padding:"9px 12px",color:C.red,cursor:"pointer",fontSize:13,fontWeight:700}}>Cerrar sesión</button>
+      </div>
     </div>
     </div>
   </div>;
