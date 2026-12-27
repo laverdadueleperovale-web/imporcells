@@ -256,7 +256,7 @@ const KS={background:C.card,border:"1px solid "+C.border,borderRadius:16,padding
 // Subí este número cada vez que subís un index.html nuevo — se ve chiquito
 // en la esquina de la app (login y header), así siempre podés confirmar de
 // una mirada si el cambio realmente cargó, sin adivinar por la memoria caché.
-const APP_VERSION="v2026.12.26-1";
+const APP_VERSION="v2026.12.26-2";
 const TIENDAS=["Almacén Central","Oficina PS","NM 3","NM A6","NM D5","PD C","PD S"];
 const TIENDAS_EMP=["NM 3","NM A6","NM D5","PD C","PD S"];
 const MARCAS=["Apple","Samsung","Xiaomi","Motorola","Huawei","OnePlus","Google","Sony","Realme","OPPO","Vivo","Nokia","Honor","Tecno","Infinix"];
@@ -643,9 +643,9 @@ function Papelera({onClose,onRestore,user}){
 // ─── Colores de marca (esquema de la guía visual) ───
 // main = color principal de la etiqueta. Para texto sobre el fondo oscuro de la app
 // se aclara automáticamente si es muy oscuro (Samsung, Motorola, Nothing, Sony...).
-const BRAND_MAIN={apple:"#F5F5F7",samsung:"#1428A0",xiaomi:"#FF6900",poco:"#FFD400",infinix:"#00C853",motorola:"#001489",honor:"#00B5E2",tecno:"#0066FF",realme:"#FFC107",oppo:"#008941",huawei:"#CF0A2C",lenovo:"#E2231A","google pixel":"#4285F4",oneplus:"#F5010C",vivo:"#415FFF",nothing:"#1A1A1A",sony:"#263238",nokia:"#124191",ugreen:"#00A862"};
-const BRAND_ALIAS={iphone:"apple",ios:"apple",redmi:"xiaomi",mi:"xiaomi",google:"google pixel",pixel:"google pixel",moto:"motorola","one plus":"oneplus"};
-const BRAND_FALLBACK=["#38bdf8","#a78bfa","#4ade80","#fbbf24","#22d3ee","#f87171"];
+const BRAND_MAIN={apple:"#F5F5F7",samsung:"#1428A0",xiaomi:"#FF6900",poco:"#FFD400",honor:"#00B5E2",motorola:"#78909C",tecno:"#0066FF",infinix:"#00C853",oppo:"#00796B",vivo:"#7C4DFF",realme:"#B8860B",alcatel:"#E91E63",zte:"#AFB42B",huawei:"#CF0A2C",lenovo:"#FF7043",oneplus:"#8E24AA","google pixel":"#4285F4",nokia:"#795548",sony:"#37474F",nothing:"#1A1A1A",ugreen:"#00BFA5"};
+const BRAND_ALIAS={iphone:"apple",ios:"apple",redmi:"xiaomi",mi:"xiaomi",google:"google pixel",pixel:"google pixel",moto:"motorola","one plus":"oneplus",tcl:"alcatel"};
+const BRAND_FALLBACK=["#9CCC65","#BA68C8","#4DB6AC","#FFB74D","#F06292","#A1887F"];
 function brandKey(marca){const k=(marca||"").toString().trim().toLowerCase().replace(/\s+/g," ");return BRAND_ALIAS[k]||k;}
 function brandMain(marca){
   const k=brandKey(marca);
@@ -926,11 +926,72 @@ function Accesorios({user}){
   </div>;
 }
 
+
+// ─── Hoja imprimible de teléfonos por tienda (para revisar que estén completos) ───
+function esc(t){return String(t==null?"":t).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");}
+function agruparPorUbic(rows){const g={};rows.forEach(r=>{const k=r.ubicacion||"Sin ubicación";(g[k]=g[k]||[]).push(r);});return g;}
+function imprimirListaInv(rows,tituloTienda,soloDisp){
+  const hoy=new Date().toLocaleDateString("es-PE",{day:"2-digit",month:"2-digit",year:"numeric",timeZone:"America/Lima"});
+  const grupos=agruparPorUbic(rows); const nombres=Object.keys(grupos).sort();
+  const css="@page{size:A4;margin:12mm;}body{font-family:Arial,Helvetica,sans-serif;color:#111;font-size:11px;margin:0;}h1{font-size:17px;margin:0 0 2px;}.sub{color:#555;margin-bottom:8px;}table{width:100%;border-collapse:collapse;margin-top:6px;}th,td{border:1px solid #888;padding:4px 5px;text-align:left;}th{background:#e8e8e8;font-size:10px;}td.n{width:24px;text-align:center;color:#555;}td.im{font-family:monospace;font-size:11px;letter-spacing:.3px;}td.ck{width:34px;}td.ob{width:90px;}.res{margin:6px 0 2px;font-size:10.5px;color:#222;}.pg{page-break-before:always;}tr{page-break-inside:avoid;}.firma{margin-top:18px;display:flex;gap:40px;}.firma div{border-top:1px solid #333;padding-top:3px;width:200px;font-size:10px;color:#444;}";
+  let body="";
+  nombres.forEach((nom,gi)=>{
+    const lista=grupos[nom].slice().sort((a,b)=>((a.marca||"")+(a.modelo||"")).localeCompare((b.marca||"")+(b.modelo||""))||String(a.imei).localeCompare(String(b.imei)));
+    const res={};lista.forEach(p=>{const k=((p.marca||"")+" "+(p.modelo||"")).trim()+(p.almacenamiento?" "+p.almacenamiento:"");res[k]=(res[k]||0)+1;});
+    body+='<div class="'+(gi>0?"pg":"")+'"><h1>'+esc(nom)+' — '+(soloDisp?"Teléfonos disponibles":"Teléfonos")+'</h1><div class="sub">Fecha: '+hoy+' · Total: <b>'+lista.length+'</b> equipos · Marca con ✔ los que encuentres físicamente</div>'+
+      '<div class="res"><b>Resumen:</b> '+Object.entries(res).map(([k,v])=>esc(k)+" ×"+v).join(" · ")+'</div>'+
+      '<table><thead><tr><th>N°</th><th>Marca</th><th>Modelo</th><th>Mem.</th><th>Color</th><th>IMEI</th><th>IMEI 2</th><th>✔</th><th>Obs.</th></tr></thead><tbody>'+
+      lista.map((p,i)=>'<tr><td class="n">'+(i+1)+'</td><td>'+esc(p.marca)+'</td><td>'+esc(p.modelo)+'</td><td>'+esc([p.almacenamiento,p.ram].filter(Boolean).join(" / "))+'</td><td>'+esc(p.color)+'</td><td class="im">'+esc(p.imei)+'</td><td class="im">'+esc(p.imei2)+'</td><td class="ck"></td><td class="ob"></td></tr>').join("")+
+      '</tbody></table><div class="firma"><div>Revisado por (nombre y firma)</div><div>Fecha de revisión</div></div></div>';
+  });
+  if(nombres.length>1){
+    body+='<div class="pg"><h1>Resumen general — '+esc(tituloTienda)+'</h1><div class="sub">Fecha: '+hoy+' · Total: <b>'+rows.length+'</b> equipos</div><table><thead><tr><th>Tienda</th><th>Equipos</th></tr></thead><tbody>'+nombres.map(n=>'<tr><td>'+esc(n)+'</td><td>'+grupos[n].length+'</td></tr>').join("")+'<tr><th>TOTAL</th><th>'+rows.length+'</th></tr></tbody></table></div>';
+  }
+  const w=window.open("","_blank");
+  if(!w){alert("El navegador bloqueó la ventana. Permite las ventanas emergentes para esta página y vuelve a intentar.");return;}
+  w.document.write('<!DOCTYPE html><html><head><meta charset="utf-8"><title>Lista de teléfonos '+esc(tituloTienda)+'</title><style>'+css+'</style></head><body>'+body+'<scr'+'ipt>window.onload=function(){setTimeout(function(){window.print();},300);};</scr'+'ipt></body></html>');
+  w.document.close();
+}
+function ImprimirInvModal({onClose}){
+  const [tienda,setTienda]=useState("todas"); const [estado,setEstado]=useState("disponible"); const [busy,setBusy]=useState(false); const [msg,setMsg]=useState("");
+  async function traer(){
+    const q="?eliminado=eq.false"+(estado!=="todos"?"&estado=eq."+estado:"")+(tienda!=="todas"?"&ubicacion=eq."+encodeURIComponent(tienda):"")+"&select=imei,imei2,marca,modelo,color,almacenamiento,ram,tipo,ubicacion,estado&order=ubicacion.asc,marca.asc,modelo.asc";
+    return await getAll("inventario",q);
+  }
+  async function hacer(modo){
+    setBusy(true);setMsg("");
+    try{
+      const rows=await traer();
+      if(!rows.length){setMsg("No hay teléfonos con esa selección.");setBusy(false);return;}
+      const nombre=tienda==="todas"?"Todas las tiendas":tienda;
+      if(modo==="imprimir")imprimirListaInv(rows,nombre,estado==="disponible");
+      else exportarExcel("telefonos_"+(tienda==="todas"?"global":tienda.replace(/\s+/g,"_"))+(estado==="disponible"?"_disponibles":""),rows.map((p,i)=>({N:i+1,Tienda:p.ubicacion||"",Marca:p.marca||"",Modelo:p.modelo||"",Memoria:p.almacenamiento||"",RAM:p.ram||"",Color:p.color||"",IMEI:p.imei||"",IMEI2:p.imei2||"",Tipo:p.tipo||"",Estado:p.estado||"",Revisado:""})));
+    }catch(e){setMsg("No se pudo bajar el inventario. Revisa tu conexión.");}
+    setBusy(false);
+  }
+  return <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.85)",zIndex:9000,display:"flex",alignItems:"flex-end"}} onClick={onClose}>
+    <div className="sheet" style={{width:"100%",background:C.surface,borderRadius:"24px 24px 0 0",padding:24,maxHeight:"88vh",overflowY:"auto"}} onClick={e=>e.stopPropagation()}>
+      <h3 style={{fontSize:20,fontWeight:900,marginBottom:4}}>🖨️ Lista para revisar</h3>
+      <div style={{color:C.muted,fontSize:13,marginBottom:16}}>Imprime la hoja de cada tienda con casillas ✔ para que el encargado revise que estén todos los teléfonos.</div>
+      <div style={{display:"flex",flexDirection:"column",gap:12}}>
+        <Field label="Tienda" value={tienda} onChange={setTienda} options={[{v:"todas",l:"🌐 Todas (global, una hoja por tienda)"},...TIENDAS.map(t=>({v:t,l:t}))]}/>
+        <Field label="Qué teléfonos" value={estado} onChange={setEstado} options={[{v:"disponible",l:"Solo disponibles (los que deben estar en la tienda)"},{v:"todos",l:"Todos (incluye vendidos y entregados)"}]}/>
+      </div>
+      {msg&&<div style={{color:C.amber,fontSize:13,marginTop:12}}>⚠️ {msg}</div>}
+      <div style={{display:"flex",gap:10,marginTop:18}}>
+        <Btn onClick={()=>hacer("imprimir")} disabled={busy} full>{busy?"Preparando…":"🖨️ Imprimir"}</Btn>
+        <Btn onClick={()=>hacer("excel")} disabled={busy} variant="ghost" full>📊 Excel</Btn>
+      </div>
+      <div style={{textAlign:"center",marginTop:12}}><span onClick={onClose} style={{color:C.muted,cursor:"pointer",fontSize:14}}>Cerrar</span></div>
+    </div>
+  </div>;
+}
+
 function Inventario({user}){
   const [items,setItems]=useState([]); const [modelosSug,setModelosSug]=useState([]); const [loading,setLoading]=useState(true);
   const [coloresGuardados,setColoresGuardados]=useState([]); const [proveedoresGuardados,setProveedoresGuardados]=useState([]);
   const [show,setShow]=useState(false); const [saving,setSaving]=useState(false); const [toast,setToast]=useState(null);
-  const [search,setSearch]=useState(""); const [fs,setFs]=useState("todos"); const [showQR,setShowQR]=useState(false); const [showQR2,setShowQR2]=useState(false);
+  const [showImp,setShowImp]=useState(false); const [search,setSearch]=useState(""); const [fs,setFs]=useState("todos"); const [showQR,setShowQR]=useState(false); const [showQR2,setShowQR2]=useState(false);
   const [showPapelera,setShowPapelera]=useState(false);
   const [showQRBusqueda,setShowQRBusqueda]=useState(false);
   const [editItem,setEditItem]=useState(null);
@@ -1186,9 +1247,11 @@ function Inventario({user}){
       setShowQR2(false);
     }} onClose={()=>setShowQR2(false)}/>}
     <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:16}}>
+      {showImp&&<ImprimirInvModal onClose={()=>setShowImp(false)}/>}
       <h2 style={{fontSize:24,fontWeight:900,color:C.text}}>📦 Inventario</h2>
       <div style={{display:"flex",gap:8}}>
         <button onClick={load} style={{background:C.card,border:"1px solid "+C.border,borderRadius:12,padding:"10px 14px",color:C.muted,cursor:"pointer"}}>🔄</button>
+        {(isAdmin||user.rol==="encargado")&&<button onClick={()=>setShowImp(true)} style={{background:C.card,border:"1px solid "+C.border,borderRadius:12,padding:"10px 14px",color:C.muted,cursor:"pointer",fontSize:13}}>🖨️ Imprimir</button>}
         {isAdmin&&<button onClick={async()=>{let all=[];try{all=await getAll("inventario","?eliminado=eq.false"+(fs!=="todos"?"&estado=eq."+fs:"")+"&order=created_at.desc");}catch(e){setToast({t:"error",m:"No se pudo bajar el inventario"});return;}exportarExcel(fs!=="todos"?"inventario_"+fs:"inventario",all.map(p=>({IMEI:p.imei||"",IMEI2:p.imei2||"",Marca:p.marca||"",Modelo:p.modelo||"",Color:p.color||"",Almacenamiento:p.almacenamiento||"",RAM:p.ram||"",Precio:p.precio||0,Precio_mayorista:p.precio_mayorista||0,Costo:p.costo||0,Ubicacion:p.ubicacion||"",Tipo:p.tipo||"",Proveedor:p.proveedor||"",Estado:p.estado||"",Fecha_ingreso:p.fecha_ingreso||"",Fecha_venta:p.fecha_venta||""})));}} style={{background:C.card,border:"1px solid "+C.border,borderRadius:12,padding:"10px 14px",color:C.muted,cursor:"pointer",fontSize:13}}>{fs!=="todos"?"📊 Excel ("+fs+")":"📊 Excel"}</button>}
         {canManage&&<button onClick={()=>setShowPapelera(true)} style={{background:C.card,border:"1px solid "+C.border,borderRadius:12,padding:"10px 14px",color:C.muted,cursor:"pointer",fontSize:13}}>🗑️ Papelera</button>}
         {canEdit&&<Btn onClick={()=>{setShow(!show);setEditItem(null);setForm(E);setModeloInput("");setMarcaInput("");setColorInput("");setProvInput("");}} small>{show?"✕":"+ Agregar"}</Btn>}
@@ -1829,7 +1892,7 @@ function Ventas({user}){
       </div>
       <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12,marginBottom:12}}>
         <Field label="Tienda" value={form.tienda} onChange={ff("tienda")} options={TIENDAS_EMP}/>
-        {canBackdate&&<Field label="Vendedor (quien vendió)" value={form.vendedor} onChange={ff("vendedor")} options={[{v:"_",l:"— Sin indicar —"},...vendedores.filter(u=>u.rol!=="admin"&&u.rol!=="encargado"&&(!u.tienda||u.tienda===form.tienda)).map(u=>({v:u.nombre,l:u.nombre}))]}/>}
+        {canBackdate&&<Field label="Vendedor (quien vendió)" value={form.vendedor} onChange={ff("vendedor")} options={[{v:"_",l:"— Sin indicar —"},...vendedores.map(u=>({v:u.nombre,l:u.nombre+(u.rol==="admin"||u.rol==="encargado"?" ("+u.rol+")":"")}))]}/>}
         {canBackdate&&<div><label style={LS}>Fecha de la venta</label><input style={IS} type="date" value={form.fecha} max={fechaHoyPeru()} onChange={e=>ff("fecha")(e.target.value)}/></div>}
         {canBackdate&&<div><label style={LS}>Hora (vacío = ahora)</label><input style={IS} type="time" value={form.hora} onChange={e=>ff("hora")(e.target.value)}/></div>}
         <Field label="Modelo ★" value={form.modelo} onChange={ff("modelo")} placeholder="iPhone 17 Pro"/>
