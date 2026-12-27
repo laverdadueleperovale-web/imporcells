@@ -256,7 +256,7 @@ const KS={background:C.card,border:"1px solid "+C.border,borderRadius:16,padding
 // Subí este número cada vez que subís un index.html nuevo — se ve chiquito
 // en la esquina de la app (login y header), así siempre podés confirmar de
 // una mirada si el cambio realmente cargó, sin adivinar por la memoria caché.
-const APP_VERSION="v2026.12.22-3";
+const APP_VERSION="v2026.12.26-1";
 const TIENDAS=["Almacén Central","Oficina PS","NM 3","NM A6","NM D5","PD C","PD S"];
 const TIENDAS_EMP=["NM 3","NM A6","NM D5","PD C","PD S"];
 const MARCAS=["Apple","Samsung","Xiaomi","Motorola","Huawei","OnePlus","Google","Sony","Realme","OPPO","Vivo","Nokia","Honor","Tecno","Infinix"];
@@ -1189,7 +1189,7 @@ function Inventario({user}){
       <h2 style={{fontSize:24,fontWeight:900,color:C.text}}>📦 Inventario</h2>
       <div style={{display:"flex",gap:8}}>
         <button onClick={load} style={{background:C.card,border:"1px solid "+C.border,borderRadius:12,padding:"10px 14px",color:C.muted,cursor:"pointer"}}>🔄</button>
-        {isAdmin&&<button onClick={async()=>{let all=[];try{all=await getAll("inventario","?eliminado=eq.false&order=created_at.desc");}catch(e){setToast({t:"error",m:"No se pudo bajar el inventario"});return;}exportarExcel("inventario",all.map(p=>({IMEI:p.imei||"",IMEI2:p.imei2||"",Marca:p.marca||"",Modelo:p.modelo||"",Color:p.color||"",Almacenamiento:p.almacenamiento||"",RAM:p.ram||"",Precio:p.precio||0,Precio_mayorista:p.precio_mayorista||0,Costo:p.costo||0,Ubicacion:p.ubicacion||"",Tipo:p.tipo||"",Proveedor:p.proveedor||"",Estado:p.estado||"",Fecha_ingreso:p.fecha_ingreso||"",Fecha_venta:p.fecha_venta||""})));}} style={{background:C.card,border:"1px solid "+C.border,borderRadius:12,padding:"10px 14px",color:C.muted,cursor:"pointer",fontSize:13}}>📊 Excel</button>}
+        {isAdmin&&<button onClick={async()=>{let all=[];try{all=await getAll("inventario","?eliminado=eq.false"+(fs!=="todos"?"&estado=eq."+fs:"")+"&order=created_at.desc");}catch(e){setToast({t:"error",m:"No se pudo bajar el inventario"});return;}exportarExcel(fs!=="todos"?"inventario_"+fs:"inventario",all.map(p=>({IMEI:p.imei||"",IMEI2:p.imei2||"",Marca:p.marca||"",Modelo:p.modelo||"",Color:p.color||"",Almacenamiento:p.almacenamiento||"",RAM:p.ram||"",Precio:p.precio||0,Precio_mayorista:p.precio_mayorista||0,Costo:p.costo||0,Ubicacion:p.ubicacion||"",Tipo:p.tipo||"",Proveedor:p.proveedor||"",Estado:p.estado||"",Fecha_ingreso:p.fecha_ingreso||"",Fecha_venta:p.fecha_venta||""})));}} style={{background:C.card,border:"1px solid "+C.border,borderRadius:12,padding:"10px 14px",color:C.muted,cursor:"pointer",fontSize:13}}>{fs!=="todos"?"📊 Excel ("+fs+")":"📊 Excel"}</button>}
         {canManage&&<button onClick={()=>setShowPapelera(true)} style={{background:C.card,border:"1px solid "+C.border,borderRadius:12,padding:"10px 14px",color:C.muted,cursor:"pointer",fontSize:13}}>🗑️ Papelera</button>}
         {canEdit&&<Btn onClick={()=>{setShow(!show);setEditItem(null);setForm(E);setModeloInput("");setMarcaInput("");setColorInput("");setProvInput("");}} small>{show?"✕":"+ Agregar"}</Btn>}
       </div>
