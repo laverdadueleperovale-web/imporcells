@@ -22,6 +22,8 @@
 html,body{height:100%;background:#0a0f1e;color:#e2e8f0;font-family:-apple-system,'Segoe UI',sans-serif;overflow:hidden;font-size:16px;}
 #root{height:100%;display:flex;flex-direction:column;}
 input,select,button,textarea{font-family:inherit;}
+select{color-scheme:dark;}
+select option,select optgroup{background:#111827;color:#f1f5f9;}
 @keyframes spin{to{transform:rotate(360deg);}}
 @keyframes slideUp{from{transform:translateY(20px);opacity:0;}to{transform:translateY(0);opacity:1;}}
 .su{animation:slideUp 0.2s ease;}
@@ -256,7 +258,7 @@ const KS={background:C.card,border:"1px solid "+C.border,borderRadius:16,padding
 // Subí este número cada vez que subís un index.html nuevo — se ve chiquito
 // en la esquina de la app (login y header), así siempre podés confirmar de
 // una mirada si el cambio realmente cargó, sin adivinar por la memoria caché.
-const APP_VERSION="v2026.12.27-3";
+const APP_VERSION="v2026.12.28-1";
 const TIENDAS=["Almacén Central","Oficina PS","NM 3","NM A6","NM D5","JCH","PD S"];
 const TIENDAS_EMP=["NM 3","NM A6","NM D5","JCH","PD S"];
 const MARCAS=["Apple","Samsung","Xiaomi","Motorola","Huawei","OnePlus","Google","Sony","Realme","OPPO","Vivo","Nokia","Honor","Tecno","Infinix"];
@@ -288,31 +290,45 @@ function canonProv(s){s=(s||"").trim().replace(/\s+/g," ");return s?s.charAt(0).
 // y la opción de agregar uno nuevo. El nombre siempre se guarda con la primera letra en mayúscula.
 // El estado vive en el componente padre (useProv), porque el formulario se vuelve a dibujar en cada tecla.
 function useProv(){
-  const [lista,setLista]=useState([]); const [nuevo,setNuevo]=useState(false);
-  useEffect(()=>{let ok=true;(async()=>{try{const r=await api.get("proveedores_guardados","?order=proveedor.asc");if(!ok)return;const m=new Map();r.forEach(x=>{const c=canonProv(x.proveedor);if(c&&!m.has(c.toLowerCase()))m.set(c.toLowerCase(),c);});setLista(Array.from(m.values()).sort((a,b)=>a.localeCompare(b)));}catch(e){}})();return()=>{ok=false;};},[]);
-  async function cerrar(valor,onChange){
-    const c=canonProv(valor);
-    if(!c){setNuevo(false);return;}
+  const [lista,setLista]=useState([]); const [abierto,setAbierto]=useState(false); const [idx,setIdx]=useState(-1);
+  useEffect(()=>{let ok=true;(async()=>{try{const r=await api.get("proveedores_guardados","?order=proveedor.asc");if(!ok)return;const m=new Map();r.forEach(x=>{const c=canonProv(x.proveedor);if(c&&!m.has(c.toLowerCase()))m.set(c.toLowerCase(),c);});setLista([...m.values()].sort((a,b)=>a.localeCompare(b)));}catch(e){}})();return()=>{ok=false;};},[]);
+  // Si lo escrito es igual (sin importar mayúsculas) a uno que ya existe, usa ese nombre.
+  function cerrar(valor,onChange){
+    const c=canonProv(valor);setAbierto(false);setIdx(-1);
+    if(!c)return;
     const ya=lista.find(x=>x.toLowerCase()===c.toLowerCase());
-    if(ya){onChange(ya);}
-    else{onChange(c);try{await api.post("proveedores_guardados",{proveedor:c});}catch(e){}setLista(l=>[...l,c].sort((a,b)=>a.localeCompare(b)));}
-    setNuevo(false);
+    onChange(ya||c);
   }
-  return {lista,nuevo,setNuevo,cerrar};
+  // Se llama al GUARDAR el teléfono/accesorio: recién ahí se agrega a la lista si es nuevo.
+  async function registrar(valor){
+    const c=canonProv(valor);
+    if(!c)return;
+    if(lista.some(x=>x.toLowerCase()===c.toLowerCase()))return;
+    try{await api.post("proveedores_guardados",{proveedor:c});}catch(e){}
+    setLista(l=>[...l,c].sort((a,b)=>a.localeCompare(b)));
+  }
+  return {lista,abierto,setAbierto,idx,setIdx,cerrar,registrar};
 }
+// Proveedor: se escribe y van apareciendo los nombres que coinciden (los que empiezan
+// con lo escrito primero). Si no existe, se guarda como proveedor nuevo al guardar.
 function ProvSelect({value,onChange,pv}){
-  const cur=canonProv(value);
-  const hallado=pv.lista.find(x=>x.toLowerCase()===cur.toLowerCase());
-  const opts=(cur&&!hallado)?[...pv.lista,cur]:pv.lista;
-  const sel=pv.nuevo?"__nuevo__":(cur?(hallado||cur):"");
-  return <div>
+  const txt=value||"";const q=txt.trim().toLowerCase();
+  const sug=q?[...pv.lista.filter(x=>x.toLowerCase().startsWith(q)),...pv.lista.filter(x=>!x.toLowerCase().startsWith(q)&&x.toLowerCase().includes(q))]:pv.lista;
+  const exacto=pv.lista.some(x=>x.toLowerCase()===q);
+  const elegir=n=>{onChange(n);pv.setAbierto(false);pv.setIdx(-1);};
+  return <div style={{position:"relative"}}>
     <label style={LS}>Proveedor</label>
-    <select style={{...IS,appearance:"none"}} value={sel} onChange={e=>{const v=e.target.value;if(v==="__nuevo__"){pv.setNuevo(true);onChange("");}else{pv.setNuevo(false);onChange(v);}}}>
-      <option value="">— Elegir proveedor —</option>
-      {opts.map(o=><option key={o} value={o}>{o}</option>)}
-      <option value="__nuevo__">➕ Nuevo proveedor…</option>
-    </select>
-    {pv.nuevo&&<input style={{...IS,marginTop:8}} autoFocus value={value||""} placeholder="Nombre del nuevo proveedor" onChange={e=>onChange(e.target.value)} onBlur={()=>pv.cerrar(value,onChange)} onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();pv.cerrar(value,onChange);}}}/>}
+    <input style={IS} value={txt} autoComplete="off" placeholder="Escribí o elegí un proveedor" onChange={e=>{onChange(e.target.value);pv.setAbierto(true);pv.setIdx(-1);}} onFocus={()=>pv.setAbierto(true)} onBlur={()=>pv.cerrar(txt,onChange)}
+      onKeyDown={e=>{
+        if(e.key==="ArrowDown"){e.preventDefault();pv.setAbierto(true);pv.setIdx(Math.min(sug.length-1,pv.idx+1));}
+        else if(e.key==="ArrowUp"){e.preventDefault();pv.setIdx(Math.max(-1,pv.idx-1));}
+        else if(e.key==="Enter"){e.preventDefault();if(pv.abierto&&pv.idx>=0&&sug[pv.idx])elegir(sug[pv.idx]);else pv.cerrar(txt,onChange);}
+        else if(e.key==="Escape"){pv.setAbierto(false);}
+      }}/>
+    {pv.abierto&&sug.length>0&&<div style={{position:"absolute",left:0,right:0,top:"100%",marginTop:4,background:"#111827",border:"1px solid "+C.border,borderRadius:12,maxHeight:220,overflowY:"auto",zIndex:50,boxShadow:"0 8px 24px rgba(0,0,0,0.5)"}}>
+      {sug.map((n,i)=><div key={n} onMouseDown={e=>{e.preventDefault();elegir(n);}} style={{padding:"11px 16px",cursor:"pointer",color:C.text,fontSize:15,background:i===pv.idx?"rgba(99,179,237,0.2)":"transparent"}}>{n}</div>)}
+    </div>}
+    {txt.trim()&&!exacto&&<div style={{color:C.muted,fontSize:12,marginTop:4}}>➕ Se guardará como proveedor nuevo: <b>{canonProv(txt)}</b></div>}
   </div>;
 }
 
@@ -625,7 +641,7 @@ function Login({onLogin}){
           <span style={{fontWeight:900,fontSize:26,color:C.blue}}>CELLS</span>
         </div>
         <div style={{background:C.blueDim,borderRadius:99,padding:"5px 14px",fontSize:12,color:C.blue,fontWeight:600,display:"inline-block",marginTop:6}}>🟢 Import Sales · Sistema en vivo</div>
-        <div style={{color:C.muted,fontSize:10,marginTop:6}}>{APP_VERSION}</div>
+        <div title={APP_VERSION} style={{color:C.muted,fontSize:11,marginTop:6,letterSpacing:2,fontWeight:700}}>BY TONNY</div>
       </div>
       {err&&<div style={{background:C.redDim,border:"1px solid rgba(248,113,113,0.3)",borderRadius:12,padding:"12px 16px",color:C.red,marginBottom:14,textAlign:"center",fontWeight:600}}>{err}</div>}
       <div style={{marginBottom:14}}><label style={LS}>Usuario</label><input style={{...IS,fontSize:17}} value={u} placeholder="tu usuario" autoCapitalize="none" onChange={e=>setU(e.target.value)} onKeyDown={e=>e.key==="Enter"&&go()}/></div>
@@ -821,7 +837,7 @@ function Accesorios({user}){
     try{
       const codigo=(form.codigo_barras||"").trim();
       const base={codigo_barras:codigo||null,nombre:form.nombre.trim(),marca:(form.marca||"").trim(),categoria:form.categoria,precio,precio_mayorista:+(form.precio_mayorista||0),ubicacion:form.ubicacion,notas:form.notas||"",updated_at:new Date().toISOString()};
-      if(verCosto){base.costo=+(form.costo||0);base.proveedor=canonProv(form.proveedor);}
+      if(verCosto){base.costo=+(form.costo||0);base.proveedor=canonProv(form.proveedor);await pv.registrar(form.proveedor);}
       let msg="";
       if(editItem){
         await api.patch("accesorios",editItem.id,{...base,cantidad:cant});
@@ -1073,10 +1089,10 @@ function Inventario({user}){
   function selectColor(c){setColorInput(c);ff("color")(c);setShowColorSug(false);}
   function onProvChange(v){setProvInput(v);ff("proveedor")(v);if(v.length>=1){const q=v.toLowerCase();setShowProvSug(proveedoresTodos.some(p=>p.toLowerCase().includes(q)));}else setShowProvSug(false);}
   function selectProv(p){setProvInput(p);ff("proveedor")(p);setShowProvSug(false);}
-
-  useEffect(()=>{if(!show&&!editItem)pv.setNuevo(false);},[show,editItem]);
+  useEffect(()=>{if(!show&&!editItem){pv.setAbierto(false);}},[show,editItem]);
   async function saveNewColorAndProv(){
     const c=(form.color||"").trim(); const p=(form.proveedor||"").trim();
+    if(verCosto&&p)await pv.registrar(p);
     if(c&&!coloresTodos.some(x=>x.toLowerCase()===c.toLowerCase())){try{await api.post("colores_guardados",{color:c});loadColores();}catch(e){}}
   }
 
@@ -1290,8 +1306,8 @@ function Inventario({user}){
     <div className="pc-stats" style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10,marginBottom:16}}>
       {[["Disponibles",items.length,C.blue],["✅ Registrados",items.filter(p=>p.tipo==="registrado").length,C.green],["📱 Libres",items.filter(p=>p.tipo!=="registrado").length,C.purple],["Modelos",new Set(items.map(p=>specKey(p))).size,C.amber]].map(([l,v,c])=><div key={l} style={{background:c+"22",border:"1px solid "+c+"44",borderRadius:16,padding:"14px 12px",textAlign:"center"}}><div style={{fontSize:26,fontWeight:900,color:c}}>{v}</div><div style={{color:c,fontSize:13,fontWeight:600}}>{l}</div></div>)}
     </div>
-    {show&&!editItem&&<FormPanel onSave={add} title="➕ Nuevo Teléfono" btnText="✓ Guardar teléfono"/>}
-    {editItem&&<FormPanel onSave={saveEdit} title={"✏️ Editar: "+editItem.marca+" "+editItem.modelo} btnText="✓ Guardar cambios"/>}
+    {show&&!editItem&&FormPanel({onSave:add,title:"➕ Nuevo Teléfono",btnText:"✓ Guardar teléfono"})}
+    {editItem&&FormPanel({onSave:saveEdit,title:"✏️ Editar: "+editItem.marca+" "+editItem.modelo,btnText:"✓ Guardar cambios"})}
     <div style={{display:"flex",gap:8,marginBottom:12}}>
       {[["todos","Todos",items.length],["registrado","✅ Registrados",items.filter(p=>p.tipo==="registrado").length],["libre","📱 Libres",items.filter(p=>p.tipo!=="registrado").length]].map(([k,l,n])=><button key={k} onClick={()=>setTipoTab(k)} style={{flex:1,padding:"13px 10px",borderRadius:12,border:"2px solid "+(tipoTab===k?C.blue:C.border),background:tipoTab===k?"rgba(56,189,248,0.15)":"rgba(255,255,255,0.04)",color:tipoTab===k?C.blue:C.muted,cursor:"pointer",fontSize:15,fontWeight:800}}>{l} <span style={{opacity:0.8}}>({n})</span></button>)}
     </div>
@@ -2558,7 +2574,7 @@ function App(){
         <span style={{fontWeight:900,fontSize:18,color:"#fff"}}>IMPORT</span>
         <span style={{fontWeight:900,fontSize:18,color:C.blue}}>CELLS</span>
         <span style={{background:"rgba(74,222,128,0.2)",color:C.green,fontSize:10,fontWeight:700,padding:"2px 8px",borderRadius:99}}>🟢 LIVE</span>
-        <span style={{color:C.muted,fontSize:9}}>{APP_VERSION}</span>
+        <span title={APP_VERSION} style={{color:C.muted,fontSize:10,letterSpacing:1.5,fontWeight:700}}>BY TONNY</span>
       </div>
       <div style={{display:"flex",alignItems:"center",gap:8}}>
         <span className="hdr-date">{new Date().toLocaleDateString("es-PE",{weekday:"long",day:"numeric",month:"long",year:"numeric",timeZone:"America/Lima"})}</span>
