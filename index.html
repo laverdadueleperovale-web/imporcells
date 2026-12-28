@@ -256,7 +256,7 @@ const KS={background:C.card,border:"1px solid "+C.border,borderRadius:16,padding
 // Subí este número cada vez que subís un index.html nuevo — se ve chiquito
 // en la esquina de la app (login y header), así siempre podés confirmar de
 // una mirada si el cambio realmente cargó, sin adivinar por la memoria caché.
-const APP_VERSION="v2026.12.27-1";
+const APP_VERSION="v2026.12.27-3";
 const TIENDAS=["Almacén Central","Oficina PS","NM 3","NM A6","NM D5","JCH","PD S"];
 const TIENDAS_EMP=["NM 3","NM A6","NM D5","JCH","PD S"];
 const MARCAS=["Apple","Samsung","Xiaomi","Motorola","Huawei","OnePlus","Google","Sony","Realme","OPPO","Vivo","Nokia","Honor","Tecno","Infinix"];
@@ -283,6 +283,39 @@ function Toast({msg,onClose}){
   if(!msg)return null;
   return <div style={{position:"fixed",top:16,left:16,right:16,zIndex:9999,background:msg.t==="ok"?C.green:C.red,color:"#fff",borderRadius:14,padding:"14px 18px",fontSize:15,fontWeight:600,boxShadow:"0 8px 32px rgba(0,0,0,0.3)"}} className="su">{msg.t==="ok"?"✅ ":"❌ "}{msg.m}</div>;
 }
+function canonProv(s){s=(s||"").trim().replace(/\s+/g," ");return s?s.charAt(0).toUpperCase()+s.slice(1):"";}
+// Proveedores: lista desplegable con los proveedores guardados (sin repetidos por mayúsculas/minúsculas)
+// y la opción de agregar uno nuevo. El nombre siempre se guarda con la primera letra en mayúscula.
+// El estado vive en el componente padre (useProv), porque el formulario se vuelve a dibujar en cada tecla.
+function useProv(){
+  const [lista,setLista]=useState([]); const [nuevo,setNuevo]=useState(false);
+  useEffect(()=>{let ok=true;(async()=>{try{const r=await api.get("proveedores_guardados","?order=proveedor.asc");if(!ok)return;const m=new Map();r.forEach(x=>{const c=canonProv(x.proveedor);if(c&&!m.has(c.toLowerCase()))m.set(c.toLowerCase(),c);});setLista(Array.from(m.values()).sort((a,b)=>a.localeCompare(b)));}catch(e){}})();return()=>{ok=false;};},[]);
+  async function cerrar(valor,onChange){
+    const c=canonProv(valor);
+    if(!c){setNuevo(false);return;}
+    const ya=lista.find(x=>x.toLowerCase()===c.toLowerCase());
+    if(ya){onChange(ya);}
+    else{onChange(c);try{await api.post("proveedores_guardados",{proveedor:c});}catch(e){}setLista(l=>[...l,c].sort((a,b)=>a.localeCompare(b)));}
+    setNuevo(false);
+  }
+  return {lista,nuevo,setNuevo,cerrar};
+}
+function ProvSelect({value,onChange,pv}){
+  const cur=canonProv(value);
+  const hallado=pv.lista.find(x=>x.toLowerCase()===cur.toLowerCase());
+  const opts=(cur&&!hallado)?[...pv.lista,cur]:pv.lista;
+  const sel=pv.nuevo?"__nuevo__":(cur?(hallado||cur):"");
+  return <div>
+    <label style={LS}>Proveedor</label>
+    <select style={{...IS,appearance:"none"}} value={sel} onChange={e=>{const v=e.target.value;if(v==="__nuevo__"){pv.setNuevo(true);onChange("");}else{pv.setNuevo(false);onChange(v);}}}>
+      <option value="">— Elegir proveedor —</option>
+      {opts.map(o=><option key={o} value={o}>{o}</option>)}
+      <option value="__nuevo__">➕ Nuevo proveedor…</option>
+    </select>
+    {pv.nuevo&&<input style={{...IS,marginTop:8}} autoFocus value={value||""} placeholder="Nombre del nuevo proveedor" onChange={e=>onChange(e.target.value)} onBlur={()=>pv.cerrar(value,onChange)} onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();pv.cerrar(value,onChange);}}}/>}
+  </div>;
+}
+
 function Field({label,value,onChange,type,placeholder,options}){
   if(options)return <div><label style={LS}>{label}</label><select style={{...IS,appearance:"none"}} value={value||""} onChange={e=>onChange&&onChange(e.target.value)}>{options.map(o=><option key={o.v||o} value={o.v||o}>{o.l||o}</option>)}</select></div>;
   return <div><label style={LS}>{label}</label><input style={IS} type={type||"text"} value={value||""} placeholder={placeholder} onChange={e=>onChange&&onChange(e.target.value)}/></div>;
@@ -734,6 +767,7 @@ function BarcodeScanner({onScan,onClose}){
 }
 
 function Accesorios({user}){
+  const pv=useProv();
   const [items,setItems]=useState([]); const [loading,setLoading]=useState(true); const [errorCarga,setErrorCarga]=useState(false);
   const [toast,setToast]=useState(null); const [show,setShow]=useState(false); const [saving,setSaving]=useState(false);
   const [editItem,setEditItem]=useState(null); const [showScan,setShowScan]=useState(false);
@@ -787,7 +821,7 @@ function Accesorios({user}){
     try{
       const codigo=(form.codigo_barras||"").trim();
       const base={codigo_barras:codigo||null,nombre:form.nombre.trim(),marca:(form.marca||"").trim(),categoria:form.categoria,precio,precio_mayorista:+(form.precio_mayorista||0),ubicacion:form.ubicacion,notas:form.notas||"",updated_at:new Date().toISOString()};
-      if(verCosto){base.costo=+(form.costo||0);base.proveedor=form.proveedor||"";}
+      if(verCosto){base.costo=+(form.costo||0);base.proveedor=canonProv(form.proveedor);}
       let msg="";
       if(editItem){
         await api.patch("accesorios",editItem.id,{...base,cantidad:cant});
@@ -876,7 +910,7 @@ function Accesorios({user}){
         <Field label="Precio público (S/.) ★" value={form.precio} onChange={ff("precio")} type="number"/>
         {!esConsulta&&<Field label="Precio mayorista (S/.)" value={form.precio_mayorista} onChange={ff("precio_mayorista")} type="number"/>}
         {verCosto&&<Field label="Costo (S/.) 🔒" value={form.costo} onChange={ff("costo")} type="number"/>}
-        {verCosto&&<Field label="Proveedor" value={form.proveedor} onChange={ff("proveedor")} placeholder="Ej: Juan Pérez"/>}
+        {verCosto&&<ProvSelect pv={pv} value={form.proveedor} onChange={ff("proveedor")}/>}
       </div>
       <Field label="Notas" value={form.notas} onChange={ff("notas")} placeholder="Observaciones..."/>
       <div style={{display:"flex",gap:10,marginTop:14}}>
@@ -1005,6 +1039,7 @@ function Inventario({user}){
   const [marcaInput,setMarcaInput]=useState(""); const [showMarcaSug,setShowMarcaSug]=useState(false);
   const [colorInput,setColorInput]=useState(""); const [showColorSug,setShowColorSug]=useState(false);
   const [provInput,setProvInput]=useState(""); const [showProvSug,setShowProvSug]=useState(false);
+  const pv=useProv();
 
   function onMarcaChange(v){setMarcaInput(v);ff("marca")(v);if(v.length>=1){const q=v.toLowerCase();setShowMarcaSug(marcasTodos.some(m=>m.toLowerCase().includes(q)));}else setShowMarcaSug(false);}
   function selectMarca(m){setMarcaInput(m);ff("marca")(m);setShowMarcaSug(false);}
@@ -1039,10 +1074,10 @@ function Inventario({user}){
   function onProvChange(v){setProvInput(v);ff("proveedor")(v);if(v.length>=1){const q=v.toLowerCase();setShowProvSug(proveedoresTodos.some(p=>p.toLowerCase().includes(q)));}else setShowProvSug(false);}
   function selectProv(p){setProvInput(p);ff("proveedor")(p);setShowProvSug(false);}
 
+  useEffect(()=>{if(!show&&!editItem)pv.setNuevo(false);},[show,editItem]);
   async function saveNewColorAndProv(){
     const c=(form.color||"").trim(); const p=(form.proveedor||"").trim();
     if(c&&!coloresTodos.some(x=>x.toLowerCase()===c.toLowerCase())){try{await api.post("colores_guardados",{color:c});loadColores();}catch(e){}}
-    if(p&&!proveedoresTodos.some(x=>x.toLowerCase()===p.toLowerCase())){try{await api.post("proveedores_guardados",{proveedor:p});loadProveedores();}catch(e){}}
   }
 
   function onModeloChange(v){setModeloInput(v);ff("modelo")(v);if(v.length>=2){const q=v.toLowerCase();const f=modelosSug.filter(m=>(m.modelo||"").toLowerCase().includes(q)||(m.marca||"").toLowerCase().includes(q)).slice(0,5);setShowSug(f.length>0);}else setShowSug(false);}
@@ -1069,7 +1104,7 @@ function Inventario({user}){
       return;
     }
     setSaving(true);
-    const obj={imei:imei1,imei2:imei2,marca:form.marca,modelo:form.modelo,color:form.color,almacenamiento:form.almacenamiento,ram:form.ram,precio:+form.precio,precio_mayorista:+(form.precio_mayorista||form.precio||0),costo:+(form.costo||0),ubicacion:form.ubicacion,tipo:form.tipo||"libre",proveedor:form.proveedor||"",estado:"disponible",notas:form.notas,fecha_ingreso:new Date().toISOString(),agregado_por:user.nombre};
+    const obj={imei:imei1,imei2:imei2,marca:form.marca,modelo:form.modelo,color:form.color,almacenamiento:form.almacenamiento,ram:form.ram,precio:+form.precio,precio_mayorista:+(form.precio_mayorista||form.precio||0),costo:+(form.costo||0),ubicacion:form.ubicacion,tipo:form.tipo||"libre",proveedor:canonProv(form.proveedor),estado:"disponible",notas:form.notas,fecha_ingreso:new Date().toISOString(),agregado_por:user.nombre};
     try{
       let provNoGuardado=false;
       try{
@@ -1095,7 +1130,7 @@ function Inventario({user}){
   async function saveEdit(){
     setSaving(true);
     try{
-      const upd={marca:form.marca,modelo:form.modelo,color:form.color,almacenamiento:form.almacenamiento,ram:form.ram,precio:+form.precio,precio_mayorista:+(form.precio_mayorista||0),costo:+(form.costo||0),tipo:form.tipo,ubicacion:form.ubicacion,proveedor:form.proveedor||"",imei:form.imei,imei2:form.imei2||"",notas:form.notas};if(!verCosto){delete upd.costo;delete upd.proveedor;}await api.patch("inventario",editItem.id,upd);
+      const upd={marca:form.marca,modelo:form.modelo,color:form.color,almacenamiento:form.almacenamiento,ram:form.ram,precio:+form.precio,precio_mayorista:+(form.precio_mayorista||0),costo:+(form.costo||0),tipo:form.tipo,ubicacion:form.ubicacion,proveedor:canonProv(form.proveedor),imei:form.imei,imei2:form.imei2||"",notas:form.notas};if(!verCosto){delete upd.costo;delete upd.proveedor;}await api.patch("inventario",editItem.id,upd);
       await saveNewColorAndProv();
       setToast({t:"ok",m:"Teléfono actualizado"});setEditItem(null);setForm(E);load();
     }catch(e){setToast({t:"error",m:"Error: "+e.message});}
@@ -1218,13 +1253,7 @@ function Inventario({user}){
         <Field label="Precio mayorista (S/.)" value={form.precio_mayorista} onChange={ff("precio_mayorista")} type="number"/>
         {verCosto&&<Field label="Costo (S/.) 🔒" value={form.costo} onChange={ff("costo")} type="number"/>}
         <Field label="Ubicación" value={form.ubicacion} onChange={ff("ubicacion")} options={TIENDAS}/>
-        <div style={{position:"relative",display:verCosto?"block":"none"}}>
-          <label style={LS}>Proveedor</label>
-          <input style={IS} value={provInput} placeholder="Ej: Juan Pérez..." onChange={e=>onProvChange(e.target.value)} onFocus={()=>provInput&&setShowProvSug(proveedoresTodos.some(p=>p.toLowerCase().includes(provInput.toLowerCase())))}/>
-          {showProvSug&&<div style={{position:"absolute",top:"100%",left:0,right:0,background:"#1e293b",borderRadius:10,border:"1px solid "+C.border,zIndex:100,maxHeight:180,overflowY:"auto"}}>
-            {proveedoresTodos.filter(p=>p.toLowerCase().includes(provInput.toLowerCase())).slice(0,6).map((p,i)=><div key={i} onClick={()=>selectProv(p)} style={{padding:"9px 14px",cursor:"pointer",borderBottom:"1px solid "+C.border,fontSize:14,color:C.text}}>{p}</div>)}
-          </div>}
-        </div>
+        <div style={{display:verCosto?"block":"none"}}><ProvSelect pv={pv} value={form.proveedor} onChange={ff("proveedor")}/></div>
       </div>
       <Field label="Notas" value={form.notas} onChange={ff("notas")} placeholder="Observaciones..."/>
       <div style={{display:"flex",gap:10,marginTop:14}}>
@@ -2150,14 +2179,111 @@ function Distribuidores(){
 }
 
 // ─── DASHBOARD ──────────────────────────────────────────────────────────────
+// ─── DASHBOARD: COMPARATIVO (solo admin) ────────────────────────────────────
+// Ganancia por tienda y por día, y quién va mejor / quién flaquea
+// (últimos 7 días contra los 7 anteriores). Ganancia de cada venta = lo
+// cobrado menos el costo del teléfono (en proporción a lo cobrado); el
+// precio de venta ya incluye los accesorios cargados en la venta.
+function DashComparativo({sales,costos,inv}){
+  const hoy=fechaHoyPeru();
+  const dias=[];const previos=[];
+  for(let i=6;i>=0;i--)dias.push(haceDias(i));
+  for(let i=13;i>=7;i--)previos.push(haceDias(i));
+  const letras=["D","L","M","M","J","V","S"];
+  const gVenta=v=>{
+    const cob=+v.pagado||0,precio=+v.precio_venta||0,costo=v.inventario_id?(costos[v.inventario_id]||0):0;
+    const fr=precio>0?Math.min(1,Math.max(0,cob/precio)):0;
+    return cob-costo*fr;
+  };
+  const nuevo=()=>({g:0,n:0,gp:0,np:0});
+  const tienda={},vend={},tDia={},totDia={};let sinCosto=0;
+  sales.forEach(v=>{
+    if(v.estado_pago==="anulado")return;
+    const d=(v.fecha||"").substring(0,10);const act=dias.includes(d),prev=previos.includes(d);
+    if(!act&&!prev)return;
+    const g=gVenta(v),t=v.tienda||"Sin tienda",e=v.empleado||"Sin vendedor";
+    const a=tienda[t]||(tienda[t]=nuevo()),b=vend[e]||(vend[e]=nuevo());
+    if(act){
+      a.g+=g;a.n++;b.g+=g;b.n++;
+      (tDia[t]||(tDia[t]={}))[d]=((tDia[t]||{})[d]||0)+g;
+      totDia[d]=(totDia[d]||0)+g;
+      if(v.inventario_id&&!(costos[v.inventario_id]>0))sinCosto++;
+    }else{a.gp+=g;a.np++;b.gp+=g;b.np++;}
+  });
+  const nombresT=[...new Set(["NM 3","NM A6","NM D5","JCH",...Object.keys(tienda)])].sort((x,y)=>((tienda[y]||{g:0}).g)-((tienda[x]||{g:0}).g));
+  const nombresV=Object.keys(vend).sort((x,y)=>vend[y].g-vend[x].g);
+  const totSem=Object.values(tienda).reduce((a,m)=>a+m.g,0),totUni=Object.values(tienda).reduce((a,m)=>a+m.n,0);
+  const money0=n=>"S/."+Math.round(n).toLocaleString();
+  const col=g=>g<0?C.red:C.green;
+  const Var=({g,gp})=>{
+    if(gp<=0&&g<=0)return <span style={{color:C.muted,fontSize:13}}>—</span>;
+    if(gp<=0)return <span style={{color:C.green,fontSize:13,fontWeight:700}}>▲ nuevo</span>;
+    const pct=Math.round((g-gp)/gp*100);
+    return <span style={{color:pct>=0?C.green:C.red,fontSize:13,fontWeight:700}}>{pct>=0?"▲":"▼"} {Math.abs(pct)}%</span>;
+  };
+  const Dias=({por})=><div style={{display:"grid",gridTemplateColumns:"repeat(7,1fr)",gap:4,textAlign:"center"}}>{dias.map((d,i)=>{
+    const val=(por&&por[d])||0;const wd=new Date(d+"T12:00:00Z").getUTCDay();
+    return <div key={d}><div style={{color:i===6?C.text:C.muted,fontSize:11,fontWeight:i===6?800:500}}>{letras[wd]}</div><div style={{color:val===0?C.muted:col(val),fontSize:12,fontWeight:700}}>{val===0?"-":Math.round(val)}</div></div>;
+  })}</div>;
+  const Tit=({t,sub})=><div style={{marginBottom:12}}><div style={{color:C.muted,fontSize:11,fontWeight:700,textTransform:"uppercase",letterSpacing:1}}>{t}</div>{sub&&<div style={{color:C.muted,fontSize:12,marginTop:4}}>{sub}</div>}</div>;
+  return <>
+    <div style={KS}>
+      <Tit t="📅 Ganancia por tienda y por día" sub="Últimos 7 días (hoy es la última columna). Ya incluye los accesorios cargados en cada venta."/>
+      <div style={{display:"flex",justifyContent:"space-between",marginBottom:6}}><span style={{fontWeight:800,fontSize:15}}>TODAS LAS TIENDAS</span><span style={{color:col(totSem),fontWeight:900,fontSize:15}}>{money0(totSem)} · {totUni} tel.</span></div>
+      <Dias por={totDia}/>
+      <div style={{borderTop:"1px solid "+C.border,margin:"14px 0"}}/>
+      {nombresT.map(t=>{const m=tienda[t]||nuevo();const prom=m.n>0?m.g/m.n:0;return <div key={t} style={{marginBottom:16}}>
+        <div style={{display:"flex",justifyContent:"space-between"}}><span style={{fontWeight:700,fontSize:16}}>{t}</span><span style={{color:col(m.g),fontWeight:900,fontSize:16}}>{money0(m.g)}</span></div>
+        <div style={{color:C.muted,fontSize:12,margin:"2px 0 6px"}}>{m.n===0?"sin ventas en 7 días":m.n+" teléfono(s) · promedio "+money0(prom)+" por teléfono"}</div>
+        <Dias por={tDia[t]}/>
+      </div>;})}
+      {sinCosto>0&&<div style={{color:C.amber,fontSize:12}}>⚠️ {sinCosto} venta(s) sin costo cargado: su ganancia sale inflada (cuenta el precio completo).</div>}
+    </div>
+    <div style={KS}>
+      <Tit t="⚖️ Tiendas: quién va mejor" sub="Ganancia de los últimos 7 días contra los 7 anteriores."/>
+      {nombresT.map(t=>{
+        const m=tienda[t]||nuevo();const stock=inv.filter(p=>p.ubicacion===t&&p.estado==="disponible").length;
+        let nota="";
+        if(m.n===0&&stock>0)nota="⚠️ Sin ventas en 7 días y con "+stock+" en stock";
+        else if(m.n===0)nota="⚠️ Sin ventas ni stock";
+        else if(stock===0)nota="📉 Sin stock: reponer";
+        else{const sem=stock/m.n;
+          if(sem<2)nota="📉 Stock para "+sem.toFixed(1)+" semana(s): hace falta reponer";
+          else if(sem>12)nota="💤 Mucho stock para lo que vende ("+Math.round(sem)+" semanas)";
+          else if(m.gp>0&&m.g<m.gp*0.7)nota="⚠️ Está bajando frente a la semana anterior";}
+        return <div key={t} style={{padding:"8px 0",borderBottom:"1px solid "+C.border}}>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}><span style={{fontWeight:700,fontSize:16}}>{t}</span><span style={{display:"flex",gap:10,alignItems:"center"}}><Var g={m.g} gp={m.gp}/><span style={{color:col(m.g),fontWeight:900,fontSize:16}}>{money0(m.g)}</span></span></div>
+          <div style={{color:C.muted,fontSize:12}}>{m.n} venta(s) · antes: {m.np} · stock: {stock}</div>
+          {nota&&<div style={{color:C.amber,fontSize:12,marginTop:2}}>{nota}</div>}
+        </div>;})}
+    </div>
+    {nombresV.length>0&&<div style={KS}>
+      <Tit t="👤 Vendedores: quién va mejor" sub="Últimos 7 días contra los 7 anteriores."/>
+      {nombresV.map(e=>{const m=vend[e];const prom=m.n>0?m.g/m.n:0;return <div key={e} style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"8px 0",borderBottom:"1px solid "+C.border}}>
+        <div><div style={{fontWeight:700,fontSize:16}}>{e}</div><div style={{color:C.muted,fontSize:12}}>{m.n} venta(s) · promedio {money0(prom)} · antes: {m.np}</div></div>
+        <span style={{display:"flex",gap:10,alignItems:"center"}}><Var g={m.g} gp={m.gp}/><span style={{color:col(m.g),fontWeight:900,fontSize:16}}>{money0(m.g)}</span></span>
+      </div>;})}
+    </div>}
+  </>;
+}
+
 function Dashboard({user}){
+  const [costos,setCostos]=useState({});
   const [inv,setInv]=useState([]); const [sales,setSales]=useState([]); const [del,setDel]=useState([]); const [loading,setLoading]=useState(true);
   async function load(){setLoading(true);try{const [i,s1,s2,d]=await Promise.all([
       getAll("inventario","?estado=eq.disponible&eliminado=eq.false&select=id,ubicacion,estado,tipo,precio"),
-      getAll("ventas","?fecha=gte."+haceDias(30)+"&estado_pago=neq.anulado&select=id,pagado,precio_venta,estado_pago,fecha"),
+      getAll("ventas","?fecha=gte."+haceDias(30)+"&estado_pago=neq.anulado&select=id,pagado,precio_venta,estado_pago,fecha,tienda,empleado,inventario_id"),
       getAll("ventas","?estado_pago=in.(pendiente,parcial)&fecha=lt."+haceDias(30)+"&select=id,pagado,precio_venta,estado_pago,fecha"),
       getAll("entregas","?estado_pago=neq.pagado&estado_pago=neq.devuelto&select=id,revendedor_nombre,precio,pagado,estado_pago")]);
-    setInv(i);setSales(s1.concat(s2));setDel(d);}catch(e){}setLoading(false);}
+    setInv(i);setSales(s1.concat(s2));setDel(d);
+    if(user.rol==="admin"){
+      try{
+        const ids=[...new Set(s1.map(v=>v.inventario_id).filter(Boolean))];const m={};
+        for(let k=0;k<ids.length;k+=100){const r=await api.get("inventario","?id=in.("+ids.slice(k,k+100).join(",")+")&select=id,costo");r.forEach(x=>{m[x.id]=+x.costo||0;});}
+        setCostos(m);
+      }catch(e){setCostos({});}
+    }
+    }catch(e){}setLoading(false);}
   useEffect(()=>{load();},[]);
   const cobV=sales.reduce((a,s)=>a+(s.pagado||0),0);
   const pendV=sales.filter(s=>s.estado_pago!=="pagado").reduce((a,s)=>a+((s.precio_venta||0)-(s.pagado||0)),0);
@@ -2179,6 +2305,7 @@ function Dashboard({user}){
           <div style={{display:"flex",gap:12}}><span style={{color:C.green,fontSize:14,fontWeight:700}}>{inv.filter(p=>p.ubicacion===t&&p.estado==="disponible").length} disp.</span><span style={{color:C.muted,fontSize:14}}>en stock</span></div>
         </div>)}</div>
       </div>
+      {user.rol==="admin"&&<DashComparativo sales={sales} costos={costos} inv={inv}/>}
       {Object.keys(porDist).length>0&&<div style={KS}>
         <div style={{color:C.muted,fontSize:11,fontWeight:700,textTransform:"uppercase",letterSpacing:1,marginBottom:12}}>Deuda por distribuidor</div>
         {Object.entries(porDist).sort((a,b)=>b[1].total-a[1].total).map(([nombre,info])=><div key={nombre} style={{display:"flex",justifyContent:"space-between",padding:"10px 0",borderBottom:"1px solid "+C.border}}>
